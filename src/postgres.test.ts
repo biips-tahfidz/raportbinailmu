@@ -117,9 +117,13 @@ test('DATABASE_URL takes precedence, with native POSTGRES_URL as fallback', () =
   assert.throws(() => selectDatabaseConnectionString(undefined, undefined), /POSTGRES_URL.*DATABASE_URL/);
 });
 
-test('Supabase schema migration is repeatable, private from API roles, and has no student seed data', async () => {
+test('Supabase schema migrations are repeatable, private from API roles, and preserve existing roles', async () => {
   const migration = await readFile(
     new URL('../db/migrations/001_initial_schema.sql', import.meta.url),
+    'utf8'
+  );
+  const rolesMigration = await readFile(
+    new URL('../db/migrations/002_user_roles_and_teaching_assignments.sql', import.meta.url),
     'utf8'
   );
   const database = new PGlite();
@@ -127,6 +131,12 @@ test('Supabase schema migration is repeatable, private from API roles, and has n
     await database.exec('CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;');
     await database.exec(migration);
     await database.exec(migration);
+    await database.exec(
+      `INSERT INTO users (name, username, password_hash, role)
+       VALUES ('Guru', 'teacher', 'hash', 'subject_teacher')`
+    );
+    await database.exec(rolesMigration);
+    await database.exec(rolesMigration);
 
     const settings = await database.query<{ count: number }>(
       'SELECT COUNT(*)::integer AS count FROM public.school_settings'
@@ -142,11 +152,21 @@ test('Supabase schema migration is repeatable, private from API roles, and has n
       `SELECT relrowsecurity FROM pg_class
        WHERE oid = 'public.students'::regclass`
     );
+    const migratedRoles = await database.query<{ role: string }>(
+      `SELECT user_roles.role FROM public.user_roles
+       JOIN public.users ON users.id = user_roles.user_id
+       WHERE users.username = 'teacher'`
+    );
+    const privateRoles = await database.query<{ anon_select: boolean }>(
+      `SELECT has_table_privilege('anon', 'public.user_roles', 'SELECT') AS anon_select`
+    );
 
     assert.equal(settings.rows[0]?.count, 1);
     assert.equal(students.rows[0]?.count, 0);
     assert.deepEqual(access.rows[0], { anon_usage: false, anon_select: false });
     assert.equal(rls.rows[0]?.relrowsecurity, true);
+    assert.deepEqual(migratedRoles.rows, [{ role: 'subject_teacher' }]);
+    assert.deepEqual(privateRoles.rows[0], { anon_select: false });
     await assert.rejects(
       database.query(
         `INSERT INTO public.users (name, username, password_hash, role)
