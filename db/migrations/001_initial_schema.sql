@@ -9,6 +9,12 @@ CREATE TABLE IF NOT EXISTS users (
   created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE IF NOT EXISTS user_roles (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  role TEXT NOT NULL CHECK (role IN ('subject_teacher', 'homeroom_teacher', 'principal')),
+  PRIMARY KEY (user_id, role)
+);
+
 CREATE TABLE IF NOT EXISTS sessions (
   token_hash TEXT PRIMARY KEY,
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -58,6 +64,13 @@ CREATE TABLE IF NOT EXISTS subjects (
   grade INTEGER NOT NULL CHECK (grade BETWEEN 1 AND 6),
   phase TEXT NOT NULL CHECK (phase IN ('A', 'B', 'C')),
   UNIQUE (name, grade, phase)
+);
+
+CREATE TABLE IF NOT EXISTS teacher_assignments (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  class_id INTEGER NOT NULL REFERENCES classes(id),
+  subject_id INTEGER NOT NULL REFERENCES subjects(id),
+  PRIMARY KEY (user_id, class_id, subject_id)
 );
 
 CREATE TABLE IF NOT EXISTS learning_objectives (
@@ -154,7 +167,10 @@ CREATE TABLE IF NOT EXISTS audit_log (
 );
 
 CREATE INDEX IF NOT EXISTS sessions_expiry_idx ON sessions (expires_at);
+CREATE INDEX IF NOT EXISTS user_roles_role_idx ON user_roles (role);
 CREATE INDEX IF NOT EXISTS students_class_idx ON students (class_id);
+CREATE INDEX IF NOT EXISTS teacher_assignments_class_idx ON teacher_assignments (class_id);
+CREATE INDEX IF NOT EXISTS teacher_assignments_subject_idx ON teacher_assignments (subject_id);
 CREATE INDEX IF NOT EXISTS assessments_student_term_idx ON assessments (student_id, term_id);
 CREATE INDEX IF NOT EXISTS narratives_student_term_idx ON narratives (student_id, term_id);
 CREATE INDEX IF NOT EXISTS attendance_student_date_idx ON attendance (student_id, attendance_date);
@@ -173,12 +189,14 @@ ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
 ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON SEQUENCES FROM PUBLIC;
 
 ALTER TABLE users ENABLE ROW LEVEL SECURITY;
+ALTER TABLE user_roles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE sessions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE school_settings ENABLE ROW LEVEL SECURITY;
 ALTER TABLE classes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE students ENABLE ROW LEVEL SECURITY;
 ALTER TABLE academic_terms ENABLE ROW LEVEL SECURITY;
 ALTER TABLE subjects ENABLE ROW LEVEL SECURITY;
+ALTER TABLE teacher_assignments ENABLE ROW LEVEL SECURITY;
 ALTER TABLE learning_objectives ENABLE ROW LEVEL SECURITY;
 ALTER TABLE score_rules ENABLE ROW LEVEL SECURITY;
 ALTER TABLE assessments ENABLE ROW LEVEL SECURITY;

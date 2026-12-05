@@ -1,6 +1,7 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { join } from 'node:path';
+import type { PoolClient } from 'pg';
 import {
   databaseConnectionMetadata,
   db,
@@ -22,13 +23,21 @@ import {
   type AssessmentScore
 } from './domain.js';
 import { parseAttendanceWorkbook } from './attendance.js';
+import {
+  hasRole,
+  parseRoles,
+  parseTeachingAssignments,
+  type Role,
+  type TeachingAssignment
+} from './user-roles.js';
+import { validateLogoData } from './school-logo.js';
 
-type Role = 'subject_teacher' | 'homeroom_teacher' | 'principal';
 interface User {
   id: number;
   name: string;
   username: string;
   role: Role;
+  roles: Role[];
 }
 interface AuthenticatedRequest extends Request {
   user?: User;
@@ -45,7 +54,7 @@ const roleNames: Record<Role, string> = {
 };
 
 app.disable('x-powered-by');
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '2mb' }));
 app.use(express.static(join(process.cwd(), 'public')));
 
 function fail(res: Response, status: number, message: string): void {
@@ -71,9 +80,15 @@ async function getUserFromCookie(req: Request): Promise<User | undefined> {
   if (!token) return undefined;
   const tokenHash = createHash('sha256').update(token).digest('hex');
   return one<User>(
-      `SELECT users.id, users.name, users.username, users.role
+      `SELECT users.id, users.name, users.username, users.role,
+              COALESCE(
+                ARRAY_AGG(DISTINCT user_roles.role) FILTER (WHERE user_roles.role IS NOT NULL),
+                ARRAY[users.role]
+              ) AS roles
        FROM sessions JOIN users ON users.id = sessions.user_id
-       WHERE sessions.token_hash = ? AND sessions.expires_at > CURRENT_TIMESTAMP`,
+       LEFT JOIN user_roles ON user_roles.user_id = users.id
+       WHERE sessions.token_hash = ? AND sessions.expires_at > CURRENT_TIMESTAMP
+       GROUP BY users.id`,
       tokenHash
     );
 }
@@ -93,12 +108,16 @@ function requireAuth(req: AuthenticatedRequest, res: Response, next: NextFunctio
 
 function requireRole(...roles: Role[]) {
   return (req: AuthenticatedRequest, res: Response, next: NextFunction): void => {
-    if (!req.user || !roles.includes(req.user.role)) {
+    if (!req.user || !roles.some((role) => hasRole(req.user!.roles, role))) {
       fail(res, 403, 'Aksi ini tidak diizinkan untuk peran Anda.');
       return;
     }
     next();
   };
+}
+
+function roleDescription(roles: readonly Role[]): string {
+  return roles.map((role) => roleNames[role]).join(' · ');
 }
 
 async function audit(userId: number, action: string, entity: string, entityId?: number | string): Promise<void> {
@@ -108,6 +127,66 @@ async function audit(userId: number, action: string, entity: string, entityId?: 
     entity,
     entityId == null ? null : String(entityId)
   );
+}
+
+async function saveUserAccess(
+  client: PoolClient,
+  userId: number,
+  roles: Role[],
+  assignments: TeachingAssignment[]
+): Promise<void> {
+  if (assignments.length > 0 && !hasRole(roles, 'subject_teacher')) {
+    throw new Error('Penugasan mata pelajaran hanya berlaku untuk guru mata pelajaran.');
+  }
+  for (const assignment of assignments) {
+    const match = await client.query(
+      `SELECT classes.id FROM classes
+       JOIN subjects ON subjects.id = $2
+       WHERE classes.id = $1 AND classes.grade = subjects.grade AND classes.phase = subjects.phase`,
+      [assignment.classId, assignment.subjectId]
+    );
+    if (!match.rows[0]) {
+      throw new Error('Mata pelajaran harus sesuai dengan kelas/fase yang dipilih.');
+    }
+  }
+  await client.query('DELETE FROM user_roles WHERE user_id = $1', [userId]);
+  await client.query(
+    'INSERT INTO user_roles (user_id, role) SELECT $1, unnest($2::text[])',
+    [userId, roles]
+  );
+  await client.query('DELETE FROM teacher_assignments WHERE user_id = $1', [userId]);
+  if (assignments.length > 0) {
+    await client.query(
+      `INSERT INTO teacher_assignments (user_id, class_id, subject_id)
+       SELECT $1, input.class_id, input.subject_id
+       FROM UNNEST($2::integer[], $3::integer[]) AS input(class_id, subject_id)`,
+      [
+        userId,
+        assignments.map((assignment) => assignment.classId),
+        assignments.map((assignment) => assignment.subjectId)
+      ]
+    );
+  }
+}
+
+async function assertTeachingAssignment(
+  user: User,
+  classId: number,
+  subjectId: number
+): Promise<void> {
+  if (
+    hasRole(user.roles, 'principal') ||
+    (await one(
+      `SELECT 1 FROM teacher_assignments
+       WHERE user_id = ? AND class_id = ? AND subject_id = ?`,
+      user.id,
+      classId,
+      subjectId
+    ))
+  ) {
+    return;
+  }
+  throw new Error('Anda tidak ditugaskan mengajar mata pelajaran ini pada kelas tersebut.');
 }
 
 function requireText(value: unknown, label: string, maxLength = 200): string {
@@ -171,7 +250,17 @@ async function issueToken(req: Request, res: Response): Promise<User> {
     throw new AuthenticationError('Nama pengguna atau kata sandi tidak cocok.');
   }
   await createSession(user.id, res);
-  return { id: user.id, name: user.name, username: user.username, role: user.role };
+  const roles = await many<{ role: Role }>(
+    'SELECT role FROM user_roles WHERE user_id = ? ORDER BY role',
+    user.id
+  );
+  return {
+    id: user.id,
+    name: user.name,
+    username: user.username,
+    role: user.role,
+    roles: roles.length ? roles.map((item) => item.role) : [user.role]
+  };
 }
 
 interface StudentRow {
@@ -372,7 +461,9 @@ app.post(
         'INSERT INTO users (name, username, password_hash, role) VALUES ($1, $2, $3, $4) RETURNING id',
         [name, username, hashPassword(password), 'principal']
       );
-      return result.rows[0]!.id;
+      const id = result.rows[0]!.id;
+      await saveUserAccess(client, id, ['principal'], []);
+      return id;
     });
     if (userId === null) {
       fail(res, 409, 'Pengaturan awal sudah selesai.');
@@ -380,8 +471,8 @@ app.post(
     }
     await createSession(userId, res);
     res.status(201).json({
-      user: { id: userId, name, username, role: 'principal' },
-      roleName: roleNames.principal
+      user: { id: userId, name, username, role: 'principal', roles: ['principal'] },
+      roleName: roleDescription(['principal'])
     });
   })
 );
@@ -391,7 +482,7 @@ app.post(
   route(async (req, res) => {
     try {
       const user = await issueToken(req, res);
-      res.json({ user, roleName: roleNames[user.role] });
+      res.json({ user, roleName: roleDescription(user.roles) });
     } catch (error) {
       if (error instanceof AuthenticationError) {
         fail(res, 401, error.message);
@@ -406,7 +497,7 @@ app.get(
   '/api/auth/me',
   requireAuth,
   route(async (req, res) => {
-    res.json({ user: req.user, roleName: roleNames[req.user!.role] });
+    res.json({ user: req.user, roleName: roleDescription(req.user!.roles) });
   })
 );
 
@@ -433,20 +524,39 @@ app.get(
   '/api/data',
   requireAuth,
   route(async (req, res) => {
+    const user = req.user!;
+    const restrictToTeachingAssignments =
+      hasRole(user.roles, 'subject_teacher') && !hasRole(user.roles, 'principal');
+    const subjectTeacherOnly =
+      restrictToTeachingAssignments &&
+      !hasRole(user.roles, 'homeroom_teacher');
     const classes = await many(
-        `SELECT classes.*, COUNT(students.id) AS student_count FROM classes
-         LEFT JOIN students ON students.class_id = classes.id GROUP BY classes.id ORDER BY grade, name`
-      );
+      `SELECT classes.*, COUNT(students.id) AS student_count FROM classes
+       LEFT JOIN students ON students.class_id = classes.id
+       ${subjectTeacherOnly ? 'WHERE EXISTS (SELECT 1 FROM teacher_assignments WHERE user_id = ? AND class_id = classes.id)' : ''}
+       GROUP BY classes.id ORDER BY grade, name`,
+      ...(subjectTeacherOnly ? [user.id] : [])
+    );
     const students = await many(
-        `SELECT students.id, student_code, students.name, class_id, classes.name AS class_name,
-                classes.grade, classes.phase FROM students JOIN classes ON classes.id = students.class_id
-         ORDER BY classes.grade, classes.name, students.name`
-      );
-    const subjects = await many('SELECT * FROM subjects ORDER BY grade, name');
+      `SELECT students.id, student_code, students.name, class_id, classes.name AS class_name,
+              classes.grade, classes.phase FROM students JOIN classes ON classes.id = students.class_id
+       ${subjectTeacherOnly ? 'WHERE EXISTS (SELECT 1 FROM teacher_assignments WHERE user_id = ? AND class_id = classes.id)' : ''}
+       ORDER BY classes.grade, classes.name, students.name`,
+      ...(subjectTeacherOnly ? [user.id] : [])
+    );
+    const subjects = await many(
+      `SELECT * FROM subjects
+       ${restrictToTeachingAssignments ? 'WHERE EXISTS (SELECT 1 FROM teacher_assignments WHERE user_id = ? AND subject_id = subjects.id)' : ''}
+       ORDER BY grade, name`,
+      ...(restrictToTeachingAssignments ? [user.id] : [])
+    );
     const objectives = await many(
         `SELECT learning_objectives.*, subjects.name AS subject_name, subjects.grade, subjects.phase
          FROM learning_objectives JOIN subjects ON subjects.id = learning_objectives.subject_id
+         ${restrictToTeachingAssignments ? 'WHERE EXISTS (SELECT 1 FROM teacher_assignments WHERE user_id = ? AND subject_id = subjects.id)' : ''}
          ORDER BY subjects.grade, subjects.name, learning_objectives.id`
+         ,
+        ...(restrictToTeachingAssignments ? [user.id] : [])
       );
     const terms = await many('SELECT * FROM academic_terms ORDER BY starts_on DESC');
     const rules = await many(
@@ -460,19 +570,43 @@ app.get(
          FROM narratives JOIN students ON students.id = narratives.student_id
          JOIN subjects ON subjects.id = narratives.subject_id
          JOIN academic_terms ON academic_terms.id = narratives.term_id
-         ORDER BY narratives.updated_at DESC`
+         ${restrictToTeachingAssignments ? 'WHERE EXISTS (SELECT 1 FROM teacher_assignments WHERE user_id = ? AND class_id = students.class_id AND subject_id = subjects.id)' : ''}
+         ORDER BY narratives.updated_at DESC`,
+        ...(restrictToTeachingAssignments ? [user.id] : [])
       );
     const settings = await one('SELECT name, logo_url, city, principal_name FROM school_settings WHERE id = 1');
     const users =
-      req.user!.role === 'principal'
-        ? await many('SELECT id, name, username, role, created_at FROM users ORDER BY name')
+      hasRole(user.roles, 'principal')
+        ? await many(
+            `SELECT users.id, users.name, users.username, users.role, users.created_at,
+                    COALESCE(
+                      ARRAY_AGG(DISTINCT user_roles.role) FILTER (WHERE user_roles.role IS NOT NULL),
+                      ARRAY[users.role]
+                    ) AS roles,
+                    COALESCE(
+                      JSON_AGG(DISTINCT JSONB_BUILD_OBJECT(
+                        'classId', teacher_assignments.class_id,
+                        'subjectId', teacher_assignments.subject_id
+                      )) FILTER (WHERE teacher_assignments.class_id IS NOT NULL),
+                      '[]'::json
+                    ) AS teacher_assignments
+             FROM users
+             LEFT JOIN user_roles ON user_roles.user_id = users.id
+             LEFT JOIN teacher_assignments ON teacher_assignments.user_id = users.id
+             GROUP BY users.id ORDER BY users.name`
+          )
         : [];
+    const teacherAssignments = await many<TeachingAssignment>(
+      'SELECT class_id AS "classId", subject_id AS "subjectId" FROM teacher_assignments WHERE user_id = ?',
+      user.id
+    );
     const attendanceImports = await many(
       'SELECT imported_at, rows_added, rows_unchanged FROM attendance_imports ORDER BY id DESC LIMIT 5'
     );
     res.json({
       user: req.user,
-      roleName: roleNames[req.user!.role],
+      teacherAssignments,
+      roleName: roleDescription(req.user!.roles),
       classes,
       students,
       subjects,
@@ -495,19 +629,21 @@ app.post(
     const name = requireText(req.body.name, 'Nama lengkap');
     const username = requireText(req.body.username, 'Nama pengguna', 50).toLocaleLowerCase('id-ID');
     const password = requireText(req.body.password, 'Kata sandi', 200);
-    const role = req.body.role as Role;
-    if (!['subject_teacher', 'homeroom_teacher', 'principal'].includes(role)) {
-      throw new Error('Peran pengguna tidak valid.');
-    }
-    if (password.length < 12) throw new Error('Kata sandi harus memiliki minimal 12 karakter.');
-    const result = await one<{ id: number }>(
-      'INSERT INTO users (name, username, password_hash, role) VALUES (?, ?, ?, ?) RETURNING id',
-      name,
-      username,
-      hashPassword(password),
-      role
+    const roles = parseRoles(
+      req.body.roles ?? (typeof req.body.role === 'string' ? [req.body.role] : undefined)
     );
-    await audit(req.user!.id, 'create_user', 'user', result!.id);
+    const assignments = parseTeachingAssignments(req.body.teachingAssignments ?? []);
+    if (password.length < 12) throw new Error('Kata sandi harus memiliki minimal 12 karakter.');
+    const userId = await transaction(async (client) => {
+      const result = await client.query<{ id: number }>(
+        'INSERT INTO users (name, username, password_hash, role) VALUES ($1, $2, $3, $4) RETURNING id',
+        [name, username, hashPassword(password), roles[0]]
+      );
+      const id = result.rows[0]!.id;
+      await saveUserAccess(client, id, roles, assignments);
+      return id;
+    });
+    await audit(req.user!.id, 'create_user', 'user', userId);
     res.status(201).json({ ok: true });
   })
 );
@@ -520,10 +656,10 @@ app.put(
     const userId = requireId(req.params.id, 'Pengguna');
     const name = requireText(req.body.name, 'Nama lengkap');
     const username = requireText(req.body.username, 'Nama pengguna', 50).toLocaleLowerCase('id-ID');
-    const role = req.body.role as Role;
-    if (!['subject_teacher', 'homeroom_teacher', 'principal'].includes(role)) {
-      throw new Error('Peran pengguna tidak valid.');
-    }
+    const roles = parseRoles(
+      req.body.roles ?? (typeof req.body.role === 'string' ? [req.body.role] : undefined)
+    );
+    const assignments = parseTeachingAssignments(req.body.teachingAssignments ?? []);
     const password =
       typeof req.body.password === 'string' && req.body.password.length > 0
         ? requireText(req.body.password, 'Kata sandi', 200)
@@ -537,9 +673,16 @@ app.put(
         [userId]
       );
       if (!current.rows[0]) throw new Error('Pengguna tidak ditemukan.');
-      if (current.rows[0].role === 'principal' && role !== 'principal') {
+      const currentRoles = await client.query<{ role: Role }>(
+        'SELECT role FROM user_roles WHERE user_id = $1',
+        [userId]
+      );
+      const existingRoles = currentRoles.rows.length
+        ? currentRoles.rows.map((item) => item.role)
+        : [current.rows[0].role];
+      if (hasRole(existingRoles, 'principal') && !hasRole(roles, 'principal')) {
         const principals = await client.query<{ count: string }>(
-          "SELECT COUNT(*) AS count FROM users WHERE role = 'principal'"
+          "SELECT COUNT(*) AS count FROM user_roles WHERE role = 'principal'"
         );
         if (Number(principals.rows[0]?.count ?? 0) <= 1) {
           throw new Error('Tidak dapat mengubah peran kepala sekolah terakhir.');
@@ -550,9 +693,10 @@ app.put(
          ${password ? ', password_hash = $4' : ''}
          WHERE id = $${password ? 5 : 4}`,
         password
-          ? [name, username, role, hashPassword(password), userId]
-          : [name, username, role, userId]
+          ? [name, username, roles[0], hashPassword(password), userId]
+          : [name, username, roles[0], userId]
       );
+      await saveUserAccess(client, userId, roles, assignments);
       if (password) {
         const cookieToken = req.headers.cookie
           ?.split(';')
@@ -603,9 +747,16 @@ app.delete(
         [userId]
       );
       assertDeletionAllowed('user', related.rows.length > 0);
-      if (current.rows[0].role === 'principal') {
+      const currentRoles = await client.query<{ role: Role }>(
+        'SELECT role FROM user_roles WHERE user_id = $1',
+        [userId]
+      );
+      const existingRoles = currentRoles.rows.length
+        ? currentRoles.rows.map((item) => item.role)
+        : [current.rows[0].role];
+      if (hasRole(existingRoles, 'principal')) {
         const principals = await client.query<{ count: string }>(
-          "SELECT COUNT(*) AS count FROM users WHERE role = 'principal'"
+          "SELECT COUNT(*) AS count FROM user_roles WHERE role = 'principal'"
         );
         if (Number(principals.rows[0]?.count ?? 0) <= 1) {
           throw new Error('Kepala sekolah terakhir tidak dapat dihapus.');
@@ -627,7 +778,8 @@ app.post(
       if (value == null || value === '') return null;
       return requireText(value, field, max);
     };
-    const logoUrl = cleanOptional(req.body.logoUrl, 'URL logo', 1000);
+    const logoData = validateLogoData(req.body.logoData);
+    const logoUrl = logoData ?? cleanOptional(req.body.logoUrl, 'URL logo', 1000);
     if (logoUrl && !/^https?:\/\//i.test(logoUrl)) throw new Error('Logo harus berupa URL http/https.');
     await execute(
       `UPDATE school_settings SET name = ?, logo_url = ?, city = ?, principal_name = ? WHERE id = 1`,
@@ -694,7 +846,12 @@ app.put(
     if (current.grade !== grade) {
       assertProtectedEditAllowed(
         'class-grade',
-        Boolean(await one('SELECT 1 FROM students WHERE class_id = ? LIMIT 1', classId))
+        Boolean(await one(
+          `SELECT 1 FROM students WHERE class_id = ?
+           UNION ALL SELECT 1 FROM teacher_assignments WHERE class_id = ? LIMIT 1`,
+          classId,
+          classId
+        ))
       );
     }
     await execute(
@@ -720,7 +877,9 @@ app.delete(
       const current = await client.query('SELECT id FROM classes WHERE id = $1 FOR UPDATE', [classId]);
       if (!current.rows[0]) throw new Error('Rombel tidak ditemukan.');
       const related = await client.query(
-        'SELECT 1 FROM students WHERE class_id = $1 LIMIT 1',
+        `SELECT 1 FROM students WHERE class_id = $1
+         UNION ALL SELECT 1 FROM teacher_assignments WHERE class_id = $1
+         LIMIT 1`,
         [classId]
       );
       assertDeletionAllowed('class', related.rows.length > 0);
@@ -1000,7 +1159,9 @@ app.put(
       const hasReferences = await one(
         `SELECT 1 FROM learning_objectives WHERE subject_id = ?
          UNION ALL SELECT 1 FROM score_rules WHERE subject_id = ?
-         UNION ALL SELECT 1 FROM narratives WHERE subject_id = ? LIMIT 1`,
+         UNION ALL SELECT 1 FROM narratives WHERE subject_id = ?
+         UNION ALL SELECT 1 FROM teacher_assignments WHERE subject_id = ? LIMIT 1`,
+        subjectId,
         subjectId,
         subjectId,
         subjectId
@@ -1036,6 +1197,7 @@ app.delete(
         `SELECT 1 FROM learning_objectives WHERE subject_id = $1
          UNION ALL SELECT 1 FROM score_rules WHERE subject_id = $1
          UNION ALL SELECT 1 FROM narratives WHERE subject_id = $1
+         UNION ALL SELECT 1 FROM teacher_assignments WHERE subject_id = $1
          UNION ALL SELECT 1 FROM students
            JOIN classes ON classes.id = students.class_id
            JOIN report_states ON report_states.student_id = students.id
@@ -1061,6 +1223,17 @@ app.post(
     const description = requireText(req.body.description, 'Deskripsi TP', 1000);
     if (!(await one('SELECT id FROM subjects WHERE id = ?', subjectId))) {
       throw new Error('Mata pelajaran tidak ditemukan.');
+    }
+    if (
+      hasRole(req.user!.roles, 'subject_teacher') &&
+      !hasRole(req.user!.roles, 'principal') &&
+      !(await one(
+        'SELECT 1 FROM teacher_assignments WHERE user_id = ? AND subject_id = ? LIMIT 1',
+        req.user!.id,
+        subjectId
+      ))
+    ) {
+      throw new Error('Anda hanya dapat menambahkan TP untuk mata pelajaran yang ditugaskan.');
     }
     const result = await one<{ id: number }>(
       'INSERT INTO learning_objectives (subject_id, code, description) VALUES (?, ?, ?) RETURNING id',
@@ -1231,8 +1404,9 @@ app.post(
     if (!Number.isFinite(score) || !Number.isFinite(maxScore) || score < 0 || score > maxScore) {
       throw new Error('Nilai harus berada di antara 0 dan nilai maksimal.');
     }
-    const relationship = await one(
-        `SELECT students.id, subjects.grade, subjects.phase FROM students
+    const relationship = await one<{ id: number; class_id: number; subject_id: number }>(
+        `SELECT students.id, students.class_id, learning_objectives.subject_id
+         FROM students
          JOIN classes ON classes.id = students.class_id
          JOIN learning_objectives ON learning_objectives.id = ?
          JOIN subjects ON subjects.id = learning_objectives.subject_id
@@ -1241,6 +1415,7 @@ app.post(
         studentId
       );
     if (!relationship) throw new Error('TP dan siswa harus berasal dari kelas/fase yang sama.');
+      await assertTeachingAssignment(req.user!, relationship.class_id, relationship.subject_id);
     if (!(await one('SELECT id FROM academic_terms WHERE id = ?', termId))) {
       throw new Error('Periode tidak ditemukan.');
     }
@@ -1273,14 +1448,16 @@ app.post(
     const subjectId = Number(req.body.subjectId);
     const termId = Number(req.body.termId);
     const content = requireText(req.body.content, 'Narasi', 2000);
-    const relationship = await one(
-        `SELECT students.id FROM students JOIN classes ON classes.id = students.class_id
+    const relationship = await one<{ id: number; class_id: number; subject_id: number }>(
+        `SELECT students.id, students.class_id, subjects.id AS subject_id
+         FROM students JOIN classes ON classes.id = students.class_id
          JOIN subjects ON subjects.id = ? WHERE students.id = ?
          AND classes.grade = subjects.grade AND classes.phase = subjects.phase`,
         subjectId,
         studentId
       );
     if (!relationship) throw new Error('Siswa dan mata pelajaran harus berada pada kelas/fase yang sama.');
+      await assertTeachingAssignment(req.user!, relationship.class_id, relationship.subject_id);
     await assertReportDraft(studentId, termId);
     await execute(
       `INSERT INTO narratives (student_id, subject_id, term_id, content, reviewed_by, reviewed_at)
@@ -1302,12 +1479,24 @@ app.post(
   requireAuth,
   requireRole('subject_teacher'),
   route(async (req, res) => {
+    const studentId = Number(req.params.studentId);
+    const subjectId = Number(req.params.subjectId);
+    const relationship = await one<{ class_id: number }>(
+      `SELECT students.class_id FROM narratives
+       JOIN students ON students.id = narratives.student_id
+       WHERE narratives.student_id = ? AND narratives.subject_id = ? AND narratives.term_id = ?`,
+      studentId,
+      subjectId,
+      Number(req.params.termId)
+    );
+    if (!relationship) throw new Error('Narasi belum tersedia untuk ditinjau.');
+    await assertTeachingAssignment(req.user!, relationship.class_id, subjectId);
     const changes = await execute(
         `UPDATE narratives SET reviewed_by = ?, reviewed_at = CURRENT_TIMESTAMP
          WHERE student_id = ? AND subject_id = ? AND term_id = ?`,
         req.user!.id,
-        Number(req.params.studentId),
-        Number(req.params.subjectId),
+        studentId,
+        subjectId,
         Number(req.params.termId)
       );
     if (changes === 0) throw new Error('Narasi belum tersedia untuk ditinjau.');
@@ -1487,7 +1676,16 @@ app.get(
       fail(res, 400, 'Pilih periode rapor.');
       return;
     }
-    const students = await many<{ id: number }>('SELECT id FROM students ORDER BY name');
+    const restrictToAssignments =
+      hasRole(req.user!.roles, 'subject_teacher') &&
+      !hasRole(req.user!.roles, 'principal') &&
+      !hasRole(req.user!.roles, 'homeroom_teacher');
+    const students = await many<{ id: number }>(
+      `SELECT students.id FROM students
+       ${restrictToAssignments ? 'WHERE EXISTS (SELECT 1 FROM teacher_assignments WHERE user_id = ? AND class_id = students.class_id)' : ''}
+       ORDER BY students.name`,
+      ...(restrictToAssignments ? [req.user!.id] : [])
+    );
     const reports = [];
     for (const { id } of students) {
       const report = await reportData(id, termId);
