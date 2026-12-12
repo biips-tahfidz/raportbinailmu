@@ -7,8 +7,9 @@ Aplikasi asesmen dan rapor Kurikulum Merdeka SD (kelas 1–6, fase A/B/C) dengan
 Project Supabase yang disiapkan untuk aplikasi ini: `raport-bina-ilmu` (`hzzllcecsddqhlvieulu`), region Singapore.
 
 1. Migrasi awal `db/migrations/001_initial_schema.sql` telah dikonfirmasi berhasil diterapkan pada project ini. Migrasi tersebut membuat tabel/indeks dan row pengaturan sekolah kosong, mengaktifkan RLS tanpa policy untuk tabel aplikasi, serta mencabut akses schema/tabel dari role Data API (`anon`, `authenticated`, `service_role`, dan `PUBLIC`). Tidak ada data siswa contoh atau data dari workbook yang dimasukkan. Untuk project Supabase lain, jalankan migrasi melalui **SQL Editor**. Aplikasi memakai koneksi PostgreSQL server-side, bukan Supabase Data API.
-2. Dari panel **Connect**, salin URI **Transaction pooler** untuk lingkungan serverless atau **Session pooler** untuk proses lokal. Letakkan URI tersebut sebagai `DATABASE_URL` di file `.env` lokal (salin `.env.example` sebagai template). Di Vercel, `DATABASE_URL` yang dikonfigurasi eksplisit diutamakan; `POSTGRES_URL` dari integrasi database native menjadi fallback. Untuk URL host `*.pooler.supabase.com`, aplikasi otomatis menambahkan `workaround=supabase-pooler.vercel` hanya saat berjalan di Vercel. Gunakan kata sandi database Supabase; URL dan kata sandi hanya disimpan di environment server, jangan di source code, browser, atau chat. Driver tetap memaksa TLS dengan verifikasi sertifikat dan mengabaikan parameter URL yang mencoba menurunkan pengaturan TLS.
-3. Jalankan aplikasi lokal seperti berikut.
+2. Bila database sudah menjalankan migrasi awal, terapkan `db/migrations/002_user_roles_and_teaching_assignments.sql` melalui **SQL Editor** sebelum deploy versi terbaru. Migrasi ini mempertahankan peran setiap akun yang sudah ada dan menyiapkan tabel peran/penugasan guru.
+3. Dari panel **Connect**, salin URI **Transaction pooler** untuk lingkungan serverless atau **Session pooler** untuk proses lokal. Letakkan URI tersebut sebagai `DATABASE_URL` di file `.env` lokal (salin `.env.example` sebagai template). Di Vercel, `DATABASE_URL` yang dikonfigurasi eksplisit diutamakan; `POSTGRES_URL` dari integrasi database native menjadi fallback. Untuk URL host `*.pooler.supabase.com`, aplikasi otomatis menambahkan `workaround=supabase-pooler.vercel` hanya saat berjalan di Vercel. Gunakan kata sandi database Supabase; URL dan kata sandi hanya disimpan di environment server, jangan di source code, browser, atau chat. Driver tetap memaksa TLS dengan verifikasi sertifikat dan mengabaikan parameter URL yang mencoba menurunkan pengaturan TLS.
+4. Jalankan aplikasi lokal seperti berikut.
 
 ```powershell
 npm install
@@ -40,7 +41,7 @@ Untuk deployment, gunakan `DATABASE_URL` yang eksplisit (atau `POSTGRES_URL` dar
 
 ## Alur kerja MVP
 
-- Kepala sekolah menyiapkan dan dapat mengedit rombel, siswa, mata pelajaran per kelas/fase, TP, periode akademik, pengguna, identitas sekolah opsional, serta bobot formatif/sumatif tiap mapel dan periode. Wali kelas tetap dapat menambahkan rombel/siswa dan guru mata pelajaran dapat menambahkan TP sesuai perannya.
+- Kepala sekolah menyiapkan dan dapat mengedit rombel, siswa, mata pelajaran per kelas/fase, TP, periode akademik, pengguna, identitas sekolah opsional, serta bobot formatif/sumatif tiap mapel dan periode. Satu akun dapat memegang beberapa peran; penugasan guru mata pelajaran dipilih per kelas dan hanya menawarkan mapel yang sesuai kelas/fase. Logo sekolah dapat diunggah sebagai PNG, JPEG, atau WebP hingga 1 MB. Wali kelas tetap dapat menambahkan rombel/siswa dan guru mata pelajaran dapat menambahkan TP sesuai penugasannya.
 - Guru mata pelajaran memasukkan nilai per siswa dan TP, menulis narasi, lalu menandai narasi telah ditinjau.
 - Wali kelas mengimpor ekspor kehadiran, mengisi bagian rapor kokurikuler/profil/ekstrakurikuler bila diperlukan, dan meninjau kelengkapan rapor.
 - Kepala sekolah menyetujui dan memfinalkan rapor. Hanya rapor final yang dapat dibuka untuk dicetak atau disimpan ke PDF.

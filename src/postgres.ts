@@ -58,7 +58,7 @@ export function postgresSslOptions(caCertificate: string | undefined): {
   rejectUnauthorized: true;
   ca?: string;
 } {
-  const ca = caCertificate?.replace(/\\r?\\n/g, '\n').trim();
+  const ca = caCertificate?.replaceAll('\\r\\n', '\n').replaceAll('\\n', '\n').trim();
   return {
     rejectUnauthorized: true,
     ...(ca ? { ca } : {})
