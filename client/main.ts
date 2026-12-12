@@ -84,6 +84,45 @@ const esc = (value: unknown): string =>
     return entities[character]!;
   });
 
+async function localLogoDataUrl(file: File): Promise<string> {
+  if (file.size === 0 || file.size > 1024 * 1024) {
+    throw new Error('Pilih logo berukuran maksimal 1 MB.');
+  }
+  const signature = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+  const mimeType =
+    signature.length >= 8 &&
+    signature[0] === 0x89 &&
+    signature[1] === 0x50 &&
+    signature[2] === 0x4e &&
+    signature[3] === 0x47 &&
+    signature[4] === 0x0d &&
+    signature[5] === 0x0a &&
+    signature[6] === 0x1a &&
+    signature[7] === 0x0a
+      ? 'image/png'
+      : signature[0] === 0xff && signature[1] === 0xd8 && signature[2] === 0xff
+        ? 'image/jpeg'
+        : signature.length >= 12 &&
+          String.fromCharCode(...signature.slice(0, 4)) === 'RIFF' &&
+          String.fromCharCode(...signature.slice(8, 12)) === 'WEBP'
+          ? 'image/webp'
+          : undefined;
+  if (!mimeType) throw new Error('Logo harus berupa gambar PNG, JPEG, atau WebP yang valid.');
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.addEventListener('load', () => {
+      if (typeof reader.result === 'string') {
+        const base64 = reader.result.slice(reader.result.indexOf(',') + 1);
+        resolve(`data:${mimeType};base64,${base64}`);
+      } else {
+        reject(new Error('File logo tidak dapat dibaca.'));
+      }
+    });
+    reader.addEventListener('error', () => reject(new Error('File logo tidak dapat dibaca.')));
+    reader.readAsDataURL(new Blob([file], { type: mimeType }));
+  });
+}
+
 function showToast(message: string, isError = false): void {
   toast.textContent = message;
   toast.classList.toggle('error-toast', isError);
@@ -456,7 +495,7 @@ function renderSettings(): string {
     <div class="grid two">
       <article class="card"><h3 class="section-title">Identitas sekolah</h3>
         ${settings.logo_url ? `<img class="school-logo-preview" src="${esc(settings.logo_url)}" alt="Logo sekolah saat ini" />` : ''}
-        ${isPrincipal ? `<form class="stack" data-action="settings"><div class="field"><label>Nama sekolah (opsional)</label><input name="name" value="${esc(settings.name)}" /></div><div class="field"><label>Unggah logo sekolah (PNG, JPEG, atau WebP · maks. 1 MB)</label><input name="logoFile" type="file" accept="image/png,image/jpeg,image/webp" /></div><div class="field"><label>Atau URL logo (opsional)</label><input name="logoUrl" type="url" value="${esc(settings.logo_url?.startsWith('data:image/') ? '' : settings.logo_url)}" placeholder="https://…" /></div><div class="field"><label>Kota (opsional)</label><input name="city" value="${esc(settings.city)}" /></div><div class="field"><label>Nama kepala sekolah (opsional)</label><input name="principalName" value="${esc(settings.principal_name)}" /></div><p class="hint">Mengunggah logo baru akan mengganti logo saat ini. Kosongkan URL dan jangan pilih file untuk menghapus logo.</p><button class="button primary" type="submit">Simpan identitas</button></form>` : `<div class="callout warning">Hanya kepala sekolah yang dapat mengedit identitas sekolah.</div>`}
+        ${isPrincipal ? `<form class="stack" data-action="settings"><div class="field"><label>Nama sekolah (opsional)</label><input name="name" value="${esc(settings.name)}" /></div><div class="field"><label>Unggah logo dari komputer (PNG, JPEG, atau WebP · maks. 1 MB)</label><input name="logoFile" type="file" accept="image/png,image/jpeg,image/webp" /></div><div class="field"><label>Atau URL logo (opsional)</label><input name="logoUrl" type="url" value="${esc(settings.logo_url?.startsWith('data:image/') ? '' : settings.logo_url)}" placeholder="https://…" /></div><div class="field"><label>Kota (opsional)</label><input name="city" value="${esc(settings.city)}" /></div><div class="field"><label>Nama kepala sekolah (opsional)</label><input name="principalName" value="${esc(settings.principal_name)}" /></div><p class="hint">Pilih file logo di komputer lalu simpan. Logo baru mengganti logo saat ini. Kosongkan URL dan jangan pilih file untuk menghapus logo.</p><button class="button primary" type="submit">Simpan identitas</button></form>` : `<div class="callout warning">Hanya kepala sekolah yang dapat mengedit identitas sekolah.</div>`}
       </article>
       <div class="stack">
         <article class="card"><h3 class="section-title">Periode akademik</h3>${data.terms.length ? `<div class="list">${data.terms.map((term) => `<div class="list-row"><div><strong>${esc(term.academic_year)} · Semester ${esc(term.semester)}</strong><small>${esc(term.starts_on)} sampai ${esc(term.ends_on)}</small></div>${isPrincipal ? `<div class="actions"><button class="button secondary small" data-edit="term" data-id="${esc(term.id)}">Edit</button><button class="button danger small" data-delete="term" data-id="${esc(term.id)}">Hapus</button></div>` : ''}</div>`).join('')}</div>` : empty('Belum ada periode.')}
@@ -557,19 +596,7 @@ async function handleSubmit(form: HTMLFormElement): Promise<void> {
   if (action === 'settings') {
     const logoFile = formData.get('logoFile');
     if (logoFile instanceof File && logoFile.size > 0) {
-      if (logoFile.size > 1024 * 1024) throw new Error('Ukuran logo maksimal 1 MB.');
-      if (!['image/png', 'image/jpeg', 'image/webp'].includes(logoFile.type)) {
-        throw new Error('Logo harus berupa gambar PNG, JPEG, atau WebP.');
-      }
-      normalized.logoData = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.addEventListener('load', () => {
-          if (typeof reader.result === 'string') resolve(reader.result);
-          else reject(new Error('File logo tidak dapat dibaca.'));
-        });
-        reader.addEventListener('error', () => reject(new Error('File logo tidak dapat dibaca.')));
-        reader.readAsDataURL(logoFile);
-      });
+      normalized.logoData = await localLogoDataUrl(logoFile);
     }
   }
   await request(endpoint, {
