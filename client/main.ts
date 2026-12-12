@@ -15,6 +15,7 @@ interface User {
 interface UserRow extends Row {
   roles: Role[];
   teacher_assignments: TeachingAssignment[];
+  homeroom_classes: number[];
 }
 interface Row {
   id: number;
@@ -33,7 +34,9 @@ interface AppData {
   settings: { name: string | null; logo_url: string | null; city: string | null; principal_name: string | null };
   users: UserRow[];
   attendanceImports: Row[];
+  attendanceSummaries: Row[];
   teacherAssignments: TeachingAssignment[];
+  homeroomClasses: number[];
 }
 interface ReportRow {
   student: { id: number; student_code: string; name: string; class_name: string };
@@ -62,6 +65,7 @@ const hasRole = (role: Role): boolean => Boolean(data?.user.roles.includes(role)
 let data: AppData | null = null;
 let screen = 'dashboard';
 let activeTermId = '';
+let attendanceClassId = '';
 let reportRows: ReportRow[] = [];
 let toastTimer = 0;
 let editing: { type: string; id: number } | null = null;
@@ -198,6 +202,12 @@ function renderAuth(needsSetup: boolean, requiresSetupToken = false): void {
 async function refresh(): Promise<void> {
   data = await request<AppData>('/api/data');
   if (!activeTermId && data.terms.length) activeTermId = String(data.terms[0]!.id);
+  const attendanceClasses = data.user.roles.includes('principal')
+    ? data.classes
+    : data.classes.filter((room) => data!.homeroomClasses.includes(Number(room.id)));
+  if (!attendanceClasses.some((room) => String(room.id) === attendanceClassId)) {
+    attendanceClassId = String(attendanceClasses[0]?.id ?? '');
+  }
   if (screen === 'reports' && activeTermId) {
     const result = await request<{ reports: ReportRow[] }>(`/api/reports?termId=${encodeURIComponent(activeTermId)}`);
     reportRows = result.reports;
@@ -414,15 +424,40 @@ function renderAssessments(): string {
 function renderAttendance(): string {
   if (!data) return '';
   const canImport = hasRole('principal') || hasRole('homeroom_teacher');
+  const attendanceClasses = hasRole('principal')
+    ? data.classes
+    : data.classes.filter((room) => data!.homeroomClasses.includes(Number(room.id)));
+  const summaries = data.attendanceSummaries.filter(
+    (summary) => Number(summary.term_id) === Number(activeTermId) &&
+      Number(summary.class_id) === Number(attendanceClassId)
+  );
+  const effectiveDays = summaries[0]?.effective_days ?? '';
+  const students = data.students.filter((student) => Number(student.class_id) === Number(attendanceClassId));
   return `
-    ${pageHead('Sistem sekolah terpisah', 'Impor kehadiran', 'Tidak ada pencatatan presensi di aplikasi ini. Impor file ekspor XLSX melalui ID siswa yang stabil.')}
+    ${pageHead('Kehadiran', 'Kehadiran siswa', 'Isi jumlah hari efektif dan ketidakhadiran per siswa; hadir dihitung otomatis sebagai sisa hari efektif.')}
     <div class="grid two">
+      <article class="card"><h3 class="section-title">Rekap manual per rombel</h3>
+        ${canImport ? `<form class="stack" data-action="manualAttendance">
+          <div class="form-grid">
+            <div class="field"><label>Periode</label><select name="termId" required>${data.terms.map((term) => `<option value="${esc(term.id)}" ${String(term.id) === activeTermId ? 'selected' : ''}>${esc(term.academic_year)} · Semester ${esc(term.semester)}</option>`).join('')}</select></div>
+            <div class="field"><label>Rombel</label><select name="classId" required>${attendanceClasses.map((room) => `<option value="${esc(room.id)}" ${String(room.id) === attendanceClassId ? 'selected' : ''}>${esc(room.name)} · Kelas ${esc(room.grade)}</option>`).join('')}</select></div>
+            <div class="field"><label>Hari efektif</label><input name="effectiveDays" type="number" min="1" max="400" step="1" value="${esc(effectiveDays)}" required /></div>
+          </div>
+          <p class="hint">Isi Alpha, Izin, dan Sakit untuk setiap siswa. Jumlahnya tidak boleh melebihi hari efektif. Untuk menetapkan seluruh siswa hadir, gunakan tombol di bawah.</p>
+          ${students.length ? `<div class="table-wrap"><table><thead><tr><th>Siswa</th><th>Alpha</th><th>Izin</th><th>Sakit</th></tr></thead><tbody>${students.map((student) => {
+            const summary = summaries.find((item) => Number(item.student_id) === Number(student.id));
+            return `<tr><td>${esc(student.name)}<div class="hint">${esc(student.student_code)}</div></td><td><input aria-label="Alpha ${esc(student.name)}" name="alpha-${esc(student.id)}" type="number" min="0" step="1" value="${esc(summary?.alpha_days ?? 0)}" required /></td><td><input aria-label="Izin ${esc(student.name)}" name="excused-${esc(student.id)}" type="number" min="0" step="1" value="${esc(summary?.excused_days ?? 0)}" required /></td><td><input aria-label="Sakit ${esc(student.name)}" name="sick-${esc(student.id)}" type="number" min="0" step="1" value="${esc(summary?.sick_days ?? 0)}" required /></td></tr>`;
+          }).join('')}</tbody></table></div><div class="actions"><button class="button secondary" type="button" data-all-present>Semua hadir</button><button class="button primary" type="submit">Simpan rekap</button></div>` : `<div class="callout warning">Belum ada siswa pada rombel ini.</div>`}
+        </form>` : `<div class="callout warning">Rekap manual hanya dapat diisi kepala sekolah atau wali kelas yang ditugaskan pada rombel.</div>`}
+      </article>
+      <div class="stack">
       <article class="card"><h3 class="section-title">Impor ekspor XLSX</h3>
         <div class="callout">Kolom wajib: <strong>Tanggal, ID_Siswa, Nama, Kelas, Status</strong>. Status yang diterima: A (alfa), H (hadir), I (izin), S (sakit). Status legacy L/M tidak diterjemahkan dan akan membatalkan seluruh impor.</div>
         <p class="hint">Jika nama/kelas berbeda, sistem memberi peringatan tetapi tetap mencocokkan berdasarkan ID_Siswa. Baris dengan ID tidak dikenal, status bertentangan, tanggal salah, atau konflik status akan membatalkan impor secara utuh. Impor ulang status identik tidak membuat duplikat.</p>
         ${canImport ? `<form class="stack" data-action="attendance" style="margin-top:18px"><div class="field"><label>File laporan harian (.xlsx)</label><input name="file" type="file" accept=".xlsx" required /></div><button class="button primary" type="submit">Validasi dan impor</button></form>` : `<div class="callout warning">Hanya kepala sekolah dan wali kelas yang dapat mengimpor data kehadiran.</div>`}
       </article>
       <article class="card"><h3 class="section-title">Riwayat impor</h3>${data.attendanceImports.length ? `<div class="table-wrap"><table><thead><tr><th>Waktu</th><th>Baris baru</th><th>Tidak berubah</th></tr></thead><tbody>${data.attendanceImports.map((item) => `<tr><td>${esc(item.imported_at)}</td><td>${esc(item.rows_added)}</td><td>${esc(item.rows_unchanged)}</td></tr>`).join('')}</tbody></table></div>` : empty('Belum ada impor.')}</article>
+      </div>
     </div>`;
 }
 
@@ -484,6 +519,11 @@ function renderTeachingAssignments(selected: readonly TeachingAssignment[]): str
   }).join('') || '<p class="hint">Belum ada mata pelajaran yang sesuai dengan tingkat/fase kelas.</p>'}</div></fieldset>`;
 }
 
+function renderHomeroomAssignments(selectedClassIds: readonly number[]): string {
+  if (!data) return '';
+  return `<fieldset class="field full"><legend>Rombel wali kelas</legend><p class="hint">Pilih rombel yang menjadi tanggung jawab wali kelas.</p><div class="check-list">${data.classes.map((room) => `<label class="check-option"><input type="checkbox" name="homeroomClass" value="${esc(room.id)}" ${selectedClassIds.includes(Number(room.id)) ? 'checked' : ''} /><span>${esc(room.name)} · Kelas ${esc(room.grade)}</span></label>`).join('') || '<p class="hint">Belum ada kelas.</p>'}</div></fieldset>`;
+}
+
 function renderSettings(): string {
   if (!data) return '';
   const settings = data.settings;
@@ -495,7 +535,7 @@ function renderSettings(): string {
     <div class="grid two">
       <article class="card"><h3 class="section-title">Identitas sekolah</h3>
         ${settings.logo_url ? `<img class="school-logo-preview" src="${esc(settings.logo_url)}" alt="Logo sekolah saat ini" />` : ''}
-        ${isPrincipal ? `<form class="stack" data-action="settings"><div class="field"><label>Nama sekolah (opsional)</label><input name="name" value="${esc(settings.name)}" /></div><div class="field"><label>Unggah logo dari komputer (PNG, JPEG, atau WebP · maks. 1 MB)</label><input name="logoFile" type="file" accept="image/png,image/jpeg,image/webp" /></div><div class="field"><label>Atau URL logo (opsional)</label><input name="logoUrl" type="url" value="${esc(settings.logo_url?.startsWith('data:image/') ? '' : settings.logo_url)}" placeholder="https://…" /></div><div class="field"><label>Kota (opsional)</label><input name="city" value="${esc(settings.city)}" /></div><div class="field"><label>Nama kepala sekolah (opsional)</label><input name="principalName" value="${esc(settings.principal_name)}" /></div><p class="hint">Pilih file logo di komputer lalu simpan. Logo baru mengganti logo saat ini. Kosongkan URL dan jangan pilih file untuk menghapus logo.</p><button class="button primary" type="submit">Simpan identitas</button></form>` : `<div class="callout warning">Hanya kepala sekolah yang dapat mengedit identitas sekolah.</div>`}
+        ${isPrincipal ? `<form class="stack" data-action="settings"><div class="field"><label>Nama sekolah (opsional)</label><input name="name" value="${esc(settings.name)}" /></div><div class="field"><label>Unggah logo dari komputer (PNG, JPEG, atau WebP · maks. 1 MB)</label><input name="logoFile" type="file" accept="image/png,image/jpeg,image/webp" /></div>${settings.logo_url ? '<label class="check-option"><input name="clearLogo" type="checkbox" value="true" /><span>Hapus logo saat ini</span></label>' : ''}<div class="field"><label>Kota (opsional)</label><input name="city" value="${esc(settings.city)}" /></div><div class="field"><label>Nama kepala sekolah (opsional)</label><input name="principalName" value="${esc(settings.principal_name)}" /></div><p class="hint">Pilih file untuk mengganti logo atau centang hapus logo. Jika tidak memilih salah satu, logo saat ini tetap tersimpan.</p><button class="button primary" type="submit">Simpan identitas</button></form>` : `<div class="callout warning">Hanya kepala sekolah yang dapat mengedit identitas sekolah.</div>`}
       </article>
       <div class="stack">
         <article class="card"><h3 class="section-title">Periode akademik</h3>${data.terms.length ? `<div class="list">${data.terms.map((term) => `<div class="list-row"><div><strong>${esc(term.academic_year)} · Semester ${esc(term.semester)}</strong><small>${esc(term.starts_on)} sampai ${esc(term.ends_on)}</small></div>${isPrincipal ? `<div class="actions"><button class="button secondary small" data-edit="term" data-id="${esc(term.id)}">Edit</button><button class="button danger small" data-delete="term" data-id="${esc(term.id)}">Hapus</button></div>` : ''}</div>`).join('')}</div>` : empty('Belum ada periode.')}
@@ -503,8 +543,8 @@ function renderSettings(): string {
           ${isPrincipal ? `<hr class="divider" /><form class="stack" data-action="term"><div class="form-grid"><div class="field"><label>Tahun ajaran</label><input name="academicYear" placeholder="2026/2027" required /></div><div class="field"><label>Semester</label><select name="semester"><option value="1">Semester 1</option><option value="2">Semester 2</option></select></div><div class="field"><label>Tanggal mulai</label><input name="startsOn" type="date" required /></div><div class="field"><label>Tanggal akhir</label><input name="endsOn" type="date" required /></div></div><button class="button primary" type="submit">Tambah periode</button></form>` : ''}
         </article>
         <article class="card"><h3 class="section-title">Akun pengguna</h3>${data.users.length ? `<div class="list">${data.users.map((user) => `<div class="list-row"><div><strong>${esc(user.name)}</strong><small>${esc(user.username)} · ${esc(user.roles.map((role) => roleLabel[role]).join(' · '))}</small></div>${isPrincipal ? `<div class="actions"><button class="button secondary small" data-edit="user" data-id="${esc(user.id)}">Edit</button><button class="button danger small" data-delete="user" data-id="${esc(user.id)}">Hapus</button></div>` : ''}</div>`).join('')}</div>` : empty('Daftar akun hanya dapat dilihat kepala sekolah.')}
-          ${editingUser ? `<hr class="divider" /><h3 class="section-title">Edit akun pengguna</h3><form class="stack" data-action="editUser"><input type="hidden" name="id" value="${esc(editingUser.id)}" /><div class="form-grid"><div class="field"><label>Nama lengkap</label><input name="name" value="${esc(editingUser.name)}" required /></div><div class="field"><label>Nama pengguna</label><input name="username" value="${esc(editingUser.username)}" required /></div><div class="field full">${renderRoleChoices(editingUser.roles)}</div><div class="field"><label>Kata sandi baru (opsional, min. 12 karakter)</label><input name="password" type="password" minlength="12" autocomplete="new-password" /></div>${renderTeachingAssignments(editingUser.teacher_assignments)}</div><p class="hint">Akun kepala sekolah terakhir tidak dapat kehilangan peran kepala sekolah.</p><div class="actions"><button class="button primary" type="submit">Simpan perubahan</button><button class="button secondary" type="button" data-edit-cancel>Batal</button></div></form>` : ''}
-          ${isPrincipal ? `<hr class="divider" /><form class="stack" data-action="user"><div class="form-grid"><div class="field"><label>Nama lengkap</label><input name="name" required /></div><div class="field"><label>Nama pengguna</label><input name="username" required /></div><div class="field full">${renderRoleChoices(['subject_teacher'])}</div><div class="field"><label>Kata sandi sementara (min. 12 karakter)</label><input name="password" type="password" minlength="12" required /></div>${renderTeachingAssignments([])}</div><button class="button primary" type="submit">Buat akun</button></form>` : ''}
+          ${editingUser ? `<hr class="divider" /><h3 class="section-title">Edit akun pengguna</h3><form class="stack" data-action="editUser"><input type="hidden" name="id" value="${esc(editingUser.id)}" /><div class="form-grid"><div class="field"><label>Nama lengkap</label><input name="name" value="${esc(editingUser.name)}" required /></div><div class="field"><label>Nama pengguna</label><input name="username" value="${esc(editingUser.username)}" required /></div><div class="field full">${renderRoleChoices(editingUser.roles)}</div><div class="field"><label>Kata sandi baru (opsional, min. 12 karakter)</label><input name="password" type="password" minlength="12" autocomplete="new-password" /></div>${renderHomeroomAssignments(editingUser.homeroom_classes)}${renderTeachingAssignments(editingUser.teacher_assignments)}</div><p class="hint">Akun kepala sekolah terakhir tidak dapat kehilangan peran kepala sekolah.</p><div class="actions"><button class="button primary" type="submit">Simpan perubahan</button><button class="button secondary" type="button" data-edit-cancel>Batal</button></div></form>` : ''}
+          ${isPrincipal ? `<hr class="divider" /><form class="stack" data-action="user"><div class="form-grid"><div class="field"><label>Nama lengkap</label><input name="name" required /></div><div class="field"><label>Nama pengguna</label><input name="username" required /></div><div class="field full">${renderRoleChoices(['subject_teacher'])}</div><div class="field"><label>Kata sandi sementara (min. 12 karakter)</label><input name="password" type="password" minlength="12" required /></div>${renderHomeroomAssignments([])}${renderTeachingAssignments([])}</div><button class="button primary" type="submit">Buat akun</button></form>` : ''}
         </article>
       </div>
     </div>`;
@@ -553,6 +593,26 @@ async function handleSubmit(form: HTMLFormElement): Promise<void> {
     showToast(`Impor berhasil: ${result.imported} baris baru, ${result.unchanged} tidak berubah.${warnings ? ` ${warnings}` : ''}`);
     return;
   }
+  if (action === 'manualAttendance') {
+    const classId = Number(fields.classId);
+    const records = data!.students
+      .filter((student) => Number(student.class_id) === classId)
+      .map((student) => ({
+        studentId: Number(student.id),
+        alphaDays: Number(formData.get(`alpha-${student.id}`)),
+        excusedDays: Number(formData.get(`excused-${student.id}`)),
+        sickDays: Number(formData.get(`sick-${student.id}`))
+      }));
+    await post('/api/attendance/manual', {
+      classId,
+      termId: Number(fields.termId),
+      effectiveDays: Number(fields.effectiveDays),
+      records
+    });
+    await refresh();
+    showToast('Rekap kehadiran berhasil disimpan.');
+    return;
+  }
   const endpoints: Record<string, string> = {
     class: '/api/classes',
     student: '/api/students',
@@ -588,6 +648,9 @@ async function handleSubmit(form: HTMLFormElement): Promise<void> {
   }
   if (action === 'user' || action === 'editUser') {
     normalized.roles = formData.getAll('roles');
+    normalized.homeroomClassIds = formData.getAll('roles').includes('homeroom_teacher')
+      ? formData.getAll('homeroomClass').map(Number)
+      : [];
     normalized.teachingAssignments = formData.getAll('teacherAssignment').map((value) => {
       const [classId, subjectId] = String(value).split(':').map(Number);
       return { classId, subjectId };
@@ -682,6 +745,13 @@ function syncLinkedChoices(form: HTMLFormElement): void {
 appRoot.addEventListener('click', async (event) => {
   const target = event.target;
   if (!(target instanceof HTMLElement)) return;
+  const allPresentButton = target.closest<HTMLButtonElement>('[data-all-present]');
+  if (allPresentButton) {
+    const form = allPresentButton.closest<HTMLFormElement>('form[data-action="manualAttendance"]');
+    form?.querySelectorAll<HTMLInputElement>('input[name^="alpha-"], input[name^="excused-"], input[name^="sick-"]')
+      .forEach((input) => { input.value = '0'; });
+    return;
+  }
   const deleteButton = target.closest<HTMLButtonElement>('[data-delete]');
   if (deleteButton) {
     try {
@@ -745,6 +815,12 @@ appRoot.addEventListener('click', async (event) => {
 
 appRoot.addEventListener('change', async (event) => {
   const target = event.target;
+  if (target instanceof HTMLSelectElement && target.closest('form[data-action="manualAttendance"]')) {
+    if (target.name === 'termId') activeTermId = target.value;
+    if (target.name === 'classId') attendanceClassId = target.value;
+    renderApp();
+    return;
+  }
   if (target instanceof HTMLSelectElement && target.id === 'term-select') {
     activeTermId = target.value;
     try {

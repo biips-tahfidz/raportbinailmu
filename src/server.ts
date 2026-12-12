@@ -25,12 +25,14 @@ import {
 import { parseAttendanceWorkbook } from './attendance.js';
 import {
   hasRole,
+  parseHomeroomClassIds,
   parseRoles,
   parseTeachingAssignments,
   type Role,
   type TeachingAssignment
 } from './user-roles.js';
 import { validateLogoData } from './school-logo.js';
+import { parseManualAttendance, presentDays } from './manual-attendance.js';
 
 interface User {
   id: number;
@@ -133,10 +135,14 @@ async function saveUserAccess(
   client: PoolClient,
   userId: number,
   roles: Role[],
-  assignments: TeachingAssignment[]
+  assignments: TeachingAssignment[],
+  homeroomClassIds: number[]
 ): Promise<void> {
   if (assignments.length > 0 && !hasRole(roles, 'subject_teacher')) {
     throw new Error('Penugasan mata pelajaran hanya berlaku untuk guru mata pelajaran.');
+  }
+  if (homeroomClassIds.length > 0 && !hasRole(roles, 'homeroom_teacher')) {
+    throw new Error('Penugasan kelas hanya berlaku untuk wali kelas.');
   }
   for (const assignment of assignments) {
     const match = await client.query(
@@ -155,6 +161,18 @@ async function saveUserAccess(
     [userId, roles]
   );
   await client.query('DELETE FROM teacher_assignments WHERE user_id = $1', [userId]);
+  for (const classId of homeroomClassIds) {
+    const match = await client.query('SELECT id FROM classes WHERE id = $1', [classId]);
+    if (!match.rows[0]) throw new Error('Kelas wali tidak ditemukan.');
+  }
+  await client.query('DELETE FROM homeroom_class_assignments WHERE user_id = $1', [userId]);
+  if (homeroomClassIds.length > 0) {
+    await client.query(
+      `INSERT INTO homeroom_class_assignments (user_id, class_id)
+       SELECT $1, unnest($2::integer[])`,
+      [userId, homeroomClassIds]
+    );
+  }
   if (assignments.length > 0) {
     await client.query(
       `INSERT INTO teacher_assignments (user_id, class_id, subject_id)
@@ -167,6 +185,21 @@ async function saveUserAccess(
       ]
     );
   }
+}
+
+async function assertHomeroomClassAccess(user: User, classId: number): Promise<void> {
+  if (hasRole(user.roles, 'principal')) return;
+  if (
+    hasRole(user.roles, 'homeroom_teacher') &&
+    (await one(
+      'SELECT 1 FROM homeroom_class_assignments WHERE user_id = ? AND class_id = ?',
+      user.id,
+      classId
+    ))
+  ) {
+    return;
+  }
+  throw new Error('Anda tidak ditugaskan sebagai wali kelas pada rombel ini.');
 }
 
 async function assertTeachingAssignment(
@@ -377,6 +410,27 @@ async function reportData(studentId: number, termId: number): Promise<{
     );
   const attendance = { H: 0, A: 0, I: 0, S: 0 };
   for (const count of counts) attendance[count.status as keyof typeof attendance] = Number(count.count);
+  const manualAttendance = await one<{
+    effective_days: number;
+    alpha_days: number;
+    excused_days: number;
+    sick_days: number;
+  }>(
+    `SELECT effective_days, alpha_days, excused_days, sick_days
+     FROM attendance_summaries WHERE student_id = ? AND term_id = ?`,
+    studentId,
+    termId
+  );
+  if (manualAttendance) {
+    attendance.H = presentDays(manualAttendance.effective_days, {
+      alphaDays: manualAttendance.alpha_days,
+      excusedDays: manualAttendance.excused_days,
+      sickDays: manualAttendance.sick_days
+    });
+    attendance.A = manualAttendance.alpha_days;
+    attendance.I = manualAttendance.excused_days;
+    attendance.S = manualAttendance.sick_days;
+  }
 
   const stateRow = await one<{ status: string }>(
     'SELECT status FROM report_states WHERE student_id = ? AND term_id = ?',
@@ -391,7 +445,7 @@ async function reportData(studentId: number, termId: number): Promise<{
     else if (!subject.narrativeReviewed) issues.push(`Narasi ${subject.name} belum ditinjau guru.`);
   }
   if (Object.values(attendance).reduce((sum, count) => sum + count, 0) === 0) {
-    issues.push('Data kehadiran untuk periode ini belum diimpor.');
+    issues.push('Data kehadiran untuk periode ini belum diisi atau diimpor.');
   }
 
   return {
@@ -462,7 +516,7 @@ app.post(
         [name, username, hashPassword(password), 'principal']
       );
       const id = result.rows[0]!.id;
-      await saveUserAccess(client, id, ['principal'], []);
+      await saveUserAccess(client, id, ['principal'], [], []);
       return id;
     });
     if (userId === null) {
@@ -527,22 +581,36 @@ app.get(
     const user = req.user!;
     const restrictToTeachingAssignments =
       hasRole(user.roles, 'subject_teacher') && !hasRole(user.roles, 'principal');
-    const subjectTeacherOnly =
-      restrictToTeachingAssignments &&
-      !hasRole(user.roles, 'homeroom_teacher');
+    const classAccessChecks: string[] = [];
+    const classAccessParameters: number[] = [];
+    if (!hasRole(user.roles, 'principal') && hasRole(user.roles, 'homeroom_teacher')) {
+      classAccessChecks.push(
+        'EXISTS (SELECT 1 FROM homeroom_class_assignments WHERE user_id = ? AND class_id = classes.id)'
+      );
+      classAccessParameters.push(user.id);
+    }
+    if (!hasRole(user.roles, 'principal') && hasRole(user.roles, 'subject_teacher')) {
+      classAccessChecks.push(
+        'EXISTS (SELECT 1 FROM teacher_assignments WHERE user_id = ? AND class_id = classes.id)'
+      );
+      classAccessParameters.push(user.id);
+    }
+    const classFilter = classAccessChecks.length
+      ? `WHERE (${classAccessChecks.join(' OR ')})`
+      : '';
     const classes = await many(
       `SELECT classes.*, COUNT(students.id) AS student_count FROM classes
        LEFT JOIN students ON students.class_id = classes.id
-       ${subjectTeacherOnly ? 'WHERE EXISTS (SELECT 1 FROM teacher_assignments WHERE user_id = ? AND class_id = classes.id)' : ''}
+       ${classFilter}
        GROUP BY classes.id ORDER BY grade, name`,
-      ...(subjectTeacherOnly ? [user.id] : [])
+      ...classAccessParameters
     );
     const students = await many(
       `SELECT students.id, student_code, students.name, class_id, classes.name AS class_name,
               classes.grade, classes.phase FROM students JOIN classes ON classes.id = students.class_id
-       ${subjectTeacherOnly ? 'WHERE EXISTS (SELECT 1 FROM teacher_assignments WHERE user_id = ? AND class_id = classes.id)' : ''}
+       ${classFilter}
        ORDER BY classes.grade, classes.name, students.name`,
-      ...(subjectTeacherOnly ? [user.id] : [])
+      ...classAccessParameters
     );
     const subjects = await many(
       `SELECT * FROM subjects
@@ -589,7 +657,13 @@ app.get(
                         'subjectId', teacher_assignments.subject_id
                       )) FILTER (WHERE teacher_assignments.class_id IS NOT NULL),
                       '[]'::json
-                    ) AS teacher_assignments
+                      ) AS teacher_assignments,
+                      COALESCE(
+                        (SELECT JSON_AGG(homeroom_class_assignments.class_id ORDER BY homeroom_class_assignments.class_id)
+                         FROM homeroom_class_assignments
+                         WHERE homeroom_class_assignments.user_id = users.id),
+                        '[]'::json
+                      ) AS homeroom_classes
              FROM users
              LEFT JOIN user_roles ON user_roles.user_id = users.id
              LEFT JOIN teacher_assignments ON teacher_assignments.user_id = users.id
@@ -600,12 +674,29 @@ app.get(
       'SELECT class_id AS "classId", subject_id AS "subjectId" FROM teacher_assignments WHERE user_id = ?',
       user.id
     );
+    const homeroomClasses = await many<{ classId: number }>(
+      'SELECT class_id AS "classId" FROM homeroom_class_assignments WHERE user_id = ?',
+      user.id
+    );
+    const attendanceSummaries = await many(
+      `SELECT attendance_summaries.student_id, attendance_summaries.term_id,
+              attendance_summaries.effective_days, attendance_summaries.alpha_days,
+              attendance_summaries.excused_days, attendance_summaries.sick_days,
+              students.class_id
+       FROM attendance_summaries JOIN students ON students.id = attendance_summaries.student_id
+       JOIN classes ON classes.id = students.class_id
+       ${classFilter}
+       ORDER BY classes.grade, classes.name, students.name`
+      ,
+      ...classAccessParameters
+    );
     const attendanceImports = await many(
       'SELECT imported_at, rows_added, rows_unchanged FROM attendance_imports ORDER BY id DESC LIMIT 5'
     );
     res.json({
       user: req.user,
       teacherAssignments,
+      homeroomClasses: homeroomClasses.map((assignment) => assignment.classId),
       roleName: roleDescription(req.user!.roles),
       classes,
       students,
@@ -616,7 +707,8 @@ app.get(
       narratives,
       settings,
       users,
-      attendanceImports
+      attendanceImports,
+      attendanceSummaries
     });
   })
 );
@@ -633,6 +725,7 @@ app.post(
       req.body.roles ?? (typeof req.body.role === 'string' ? [req.body.role] : undefined)
     );
     const assignments = parseTeachingAssignments(req.body.teachingAssignments ?? []);
+    const homeroomClassIds = parseHomeroomClassIds(req.body.homeroomClassIds ?? []);
     if (password.length < 12) throw new Error('Kata sandi harus memiliki minimal 12 karakter.');
     const userId = await transaction(async (client) => {
       const result = await client.query<{ id: number }>(
@@ -640,7 +733,7 @@ app.post(
         [name, username, hashPassword(password), roles[0]]
       );
       const id = result.rows[0]!.id;
-      await saveUserAccess(client, id, roles, assignments);
+      await saveUserAccess(client, id, roles, assignments, homeroomClassIds);
       return id;
     });
     await audit(req.user!.id, 'create_user', 'user', userId);
@@ -660,6 +753,7 @@ app.put(
       req.body.roles ?? (typeof req.body.role === 'string' ? [req.body.role] : undefined)
     );
     const assignments = parseTeachingAssignments(req.body.teachingAssignments ?? []);
+    const homeroomClassIds = parseHomeroomClassIds(req.body.homeroomClassIds ?? []);
     const password =
       typeof req.body.password === 'string' && req.body.password.length > 0
         ? requireText(req.body.password, 'Kata sandi', 200)
@@ -696,7 +790,7 @@ app.put(
           ? [name, username, roles[0], hashPassword(password), userId]
           : [name, username, roles[0], userId]
       );
-      await saveUserAccess(client, userId, roles, assignments);
+      await saveUserAccess(client, userId, roles, assignments, homeroomClassIds);
       if (password) {
         const cookieToken = req.headers.cookie
           ?.split(';')
@@ -779,8 +873,11 @@ app.post(
       return requireText(value, field, max);
     };
     const logoData = validateLogoData(req.body.logoData);
-    const logoUrl = logoData ?? cleanOptional(req.body.logoUrl, 'URL logo', 1000);
-    if (logoUrl && !/^https?:\/\//i.test(logoUrl)) throw new Error('Logo harus berupa URL http/https.');
+    const clearLogo = req.body.clearLogo === true || req.body.clearLogo === 'true';
+    const currentSettings = await one<{ logo_url: string | null }>(
+      'SELECT logo_url FROM school_settings WHERE id = 1'
+    );
+    const logoUrl = logoData ?? (clearLogo ? null : currentSettings?.logo_url ?? null);
     await execute(
       `UPDATE school_settings SET name = ?, logo_url = ?, city = ?, principal_name = ? WHERE id = 1`,
       cleanOptional(req.body.name, 'Nama sekolah'),
@@ -804,14 +901,21 @@ app.post(
     const teacher = req.body.homeroomTeacher
       ? requireText(req.body.homeroomTeacher, 'Nama wali kelas')
       : null;
-    const result = await one<{ id: number }>(
-      'INSERT INTO classes (name, grade, phase, homeroom_teacher) VALUES (?, ?, ?, ?) RETURNING id',
-      name,
-      grade,
-      phase,
-      teacher
-    );
-    await audit(req.user!.id, 'create_class', 'class', result!.id);
+    const classId = await transaction(async (client) => {
+      const result = await client.query<{ id: number }>(
+        'INSERT INTO classes (name, grade, phase, homeroom_teacher) VALUES ($1, $2, $3, $4) RETURNING id',
+        [name, grade, phase, teacher]
+      );
+      const id = result.rows[0]!.id;
+      if (hasRole(req.user!.roles, 'homeroom_teacher')) {
+        await client.query(
+          'INSERT INTO homeroom_class_assignments (user_id, class_id) VALUES ($1, $2)',
+          [req.user!.id, id]
+        );
+      }
+      return id;
+    });
+    await audit(req.user!.id, 'create_class', 'class', classId);
     res.status(201).json({ ok: true });
   })
 );
@@ -901,6 +1005,7 @@ app.post(
     if (!(await one('SELECT id FROM classes WHERE id = ?', classId))) {
       throw new Error('Rombel tidak ditemukan.');
     }
+    await assertHomeroomClassAccess(req.user!, classId);
     const result = await one<{ id: number }>(
       'INSERT INTO students (student_code, name, class_id) VALUES (?, ?, ?) RETURNING id',
       studentCode,
@@ -1524,6 +1629,12 @@ app.post(
     ) {
       throw new Error('Siswa atau periode tidak ditemukan.');
     }
+    const studentClass = await one<{ class_id: number }>(
+      'SELECT class_id FROM students WHERE id = ?',
+      studentId
+    );
+    if (!studentClass) throw new Error('Siswa tidak ditemukan.');
+    await assertHomeroomClassAccess(req.user!, studentClass.class_id);
     await assertReportDraft(studentId, termId);
     await execute(
       `INSERT INTO report_sections (student_id, term_id, section_key, content) VALUES (?, ?, ?, ?)
@@ -1535,6 +1646,74 @@ app.post(
       content
     );
     await audit(req.user!.id, 'save_report_section', 'report_section', `${studentId}:${sectionKey}`);
+    res.json({ ok: true });
+  })
+);
+
+app.post(
+  '/api/attendance/manual',
+  requireAuth,
+  requireRole('principal', 'homeroom_teacher'),
+  route(async (req, res) => {
+    const classId = requireId(req.body.classId, 'Kelas');
+    const termId = requireId(req.body.termId, 'Periode');
+    const { effectiveDays, records } = parseManualAttendance(
+      req.body.records,
+      req.body.effectiveDays
+    );
+    await assertHomeroomClassAccess(req.user!, classId);
+    if (!(await one('SELECT id FROM academic_terms WHERE id = ?', termId))) {
+      throw new Error('Periode akademik tidak ditemukan.');
+    }
+    const classStudents = await many<{ id: number }>(
+      'SELECT id FROM students WHERE class_id = ? ORDER BY id',
+      classId
+    );
+    const expectedIds = classStudents.map((student) => student.id).sort((a, b) => a - b);
+    const submittedIds = records.map((record) => record.studentId).sort((a, b) => a - b);
+    if (
+      expectedIds.length === 0 ||
+      expectedIds.length !== submittedIds.length ||
+      expectedIds.some((id, index) => id !== submittedIds[index])
+    ) {
+      throw new Error('Daftar absensi harus mencakup seluruh siswa yang terdaftar pada rombel.');
+    }
+    const lockedReport = await one(
+      `SELECT 1 FROM report_states JOIN students ON students.id = report_states.student_id
+       WHERE students.class_id = ? AND report_states.term_id = ?
+         AND report_states.status <> 'draft' LIMIT 1`,
+      classId,
+      termId
+    );
+    if (lockedReport) {
+      throw new Error('Absensi tidak dapat diubah karena ada rapor siswa yang sudah ditinjau.');
+    }
+    await transaction(async (client) => {
+      for (const record of records) {
+        await client.query(
+          `INSERT INTO attendance_summaries
+             (student_id, term_id, effective_days, alpha_days, excused_days, sick_days, updated_by)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)
+           ON CONFLICT (student_id, term_id) DO UPDATE SET
+             effective_days = excluded.effective_days,
+             alpha_days = excluded.alpha_days,
+             excused_days = excluded.excused_days,
+             sick_days = excluded.sick_days,
+             updated_by = excluded.updated_by,
+             updated_at = CURRENT_TIMESTAMP`,
+          [
+            record.studentId,
+            termId,
+            effectiveDays,
+            record.alphaDays,
+            record.excusedDays,
+            record.sickDays,
+            req.user!.id
+          ]
+        );
+      }
+    });
+    await audit(req.user!.id, 'save_manual_attendance', 'class', classId);
     res.json({ ok: true });
   })
 );
@@ -1676,15 +1855,28 @@ app.get(
       fail(res, 400, 'Pilih periode rapor.');
       return;
     }
-    const restrictToAssignments =
-      hasRole(req.user!.roles, 'subject_teacher') &&
-      !hasRole(req.user!.roles, 'principal') &&
-      !hasRole(req.user!.roles, 'homeroom_teacher');
+    const classAccessChecks: string[] = [];
+    const classAccessParameters: number[] = [];
+    if (!hasRole(req.user!.roles, 'principal') && hasRole(req.user!.roles, 'homeroom_teacher')) {
+      classAccessChecks.push(
+        'EXISTS (SELECT 1 FROM homeroom_class_assignments WHERE user_id = ? AND class_id = students.class_id)'
+      );
+      classAccessParameters.push(req.user!.id);
+    }
+    if (!hasRole(req.user!.roles, 'principal') && hasRole(req.user!.roles, 'subject_teacher')) {
+      classAccessChecks.push(
+        'EXISTS (SELECT 1 FROM teacher_assignments WHERE user_id = ? AND class_id = students.class_id)'
+      );
+      classAccessParameters.push(req.user!.id);
+    }
+    const classFilter = classAccessChecks.length
+      ? `WHERE (${classAccessChecks.join(' OR ')})`
+      : '';
     const students = await many<{ id: number }>(
       `SELECT students.id FROM students
-       ${restrictToAssignments ? 'WHERE EXISTS (SELECT 1 FROM teacher_assignments WHERE user_id = ? AND class_id = students.class_id)' : ''}
+       ${classFilter}
        ORDER BY students.name`,
-      ...(restrictToAssignments ? [req.user!.id] : [])
+      ...classAccessParameters
     );
     const reports = [];
     for (const { id } of students) {
@@ -1710,6 +1902,12 @@ app.post(
   route(async (req, res) => {
     const termId = Number(req.body.termId);
     const studentId = Number(req.params.studentId);
+    const studentClass = await one<{ class_id: number }>(
+      'SELECT class_id FROM students WHERE id = ?',
+      studentId
+    );
+    if (!studentClass) throw new Error('Siswa tidak ditemukan.');
+    await assertHomeroomClassAccess(req.user!, studentClass.class_id);
     const report = await reportData(studentId, termId);
     if (report.state !== 'draft') throw new Error('Rapor tidak berada pada status Draf.');
     if (report.issues.length > 0) throw new Error(`Rapor belum siap: ${report.issues.join(' ')}`);
