@@ -56,6 +56,20 @@ export function parseTeachingAssignments(value: unknown): TeachingAssignment[] {
   return [...unique.values()];
 }
 
+export function parseHomeroomClassIds(value: unknown): number[] {
+  if (!Array.isArray(value)) {
+    throw new Error('Pilihan kelas wali kelas tidak valid.');
+  }
+  const classIds = value.map((item) => {
+    const classId = Number(item);
+    if (!Number.isSafeInteger(classId) || classId < 1) {
+      throw new Error('Pilihan kelas wali kelas tidak valid.');
+    }
+    return classId;
+  });
+  return [...new Set(classIds)];
+}
+
 export function hasRole(userRoles: readonly Role[], role: Role): boolean {
   return userRoles.includes(role);
 }

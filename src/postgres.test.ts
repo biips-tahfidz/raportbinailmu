@@ -126,6 +126,10 @@ test('Supabase schema migrations are repeatable, private from API roles, and pre
     new URL('../db/migrations/002_user_roles_and_teaching_assignments.sql', import.meta.url),
     'utf8'
   );
+  const attendanceMigration = await readFile(
+    new URL('../db/migrations/003_manual_attendance_and_homeroom_classes.sql', import.meta.url),
+    'utf8'
+  );
   const database = new PGlite();
   try {
     await database.exec('CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;');
@@ -137,6 +141,16 @@ test('Supabase schema migrations are repeatable, private from API roles, and pre
     );
     await database.exec(rolesMigration);
     await database.exec(rolesMigration);
+    await database.exec(
+      `INSERT INTO users (name, username, password_hash, role)
+       VALUES ('Wali Kelas', 'homeroom', 'hash', 'homeroom_teacher');
+       INSERT INTO user_roles (user_id, role)
+       SELECT id, 'homeroom_teacher' FROM users WHERE username = 'homeroom';
+       INSERT INTO classes (name, grade, phase, homeroom_teacher)
+       VALUES ('1A', 1, 'A', 'Wali Kelas')`
+    );
+    await database.exec(attendanceMigration);
+    await database.exec(attendanceMigration);
 
     const settings = await database.query<{ count: number }>(
       'SELECT COUNT(*)::integer AS count FROM public.school_settings'
@@ -160,6 +174,15 @@ test('Supabase schema migrations are repeatable, private from API roles, and pre
     const privateRoles = await database.query<{ anon_select: boolean }>(
       `SELECT has_table_privilege('anon', 'public.user_roles', 'SELECT') AS anon_select`
     );
+    const homeroomAssignment = await database.query<{ count: number }>(
+      `SELECT COUNT(*)::integer AS count FROM homeroom_class_assignments
+       JOIN users ON users.id = homeroom_class_assignments.user_id
+       WHERE users.username = 'homeroom'`
+    );
+    const attendanceRls = await database.query<{ relrowsecurity: boolean }>(
+      `SELECT relrowsecurity FROM pg_class
+       WHERE oid = 'public.attendance_summaries'::regclass`
+    );
 
     assert.equal(settings.rows[0]?.count, 1);
     assert.equal(students.rows[0]?.count, 0);
@@ -167,6 +190,8 @@ test('Supabase schema migrations are repeatable, private from API roles, and pre
     assert.equal(rls.rows[0]?.relrowsecurity, true);
     assert.deepEqual(migratedRoles.rows, [{ role: 'subject_teacher' }]);
     assert.deepEqual(privateRoles.rows[0], { anon_select: false });
+    assert.deepEqual(homeroomAssignment.rows[0], { count: 1 });
+    assert.equal(attendanceRls.rows[0]?.relrowsecurity, true);
     await assert.rejects(
       database.query(
         `INSERT INTO public.users (name, username, password_hash, role)
