@@ -130,6 +130,10 @@ test('Supabase schema migrations are repeatable, private from API roles, and pre
     new URL('../db/migrations/003_manual_attendance_and_homeroom_classes.sql', import.meta.url),
     'utf8'
   );
+  const printMigration = await readFile(
+    new URL('../db/migrations/004_printable_report_student_biodata.sql', import.meta.url),
+    'utf8'
+  );
   const database = new PGlite();
   try {
     await database.exec('CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;');
@@ -151,6 +155,16 @@ test('Supabase schema migrations are repeatable, private from API roles, and pre
     );
     await database.exec(attendanceMigration);
     await database.exec(attendanceMigration);
+    await database.exec(printMigration);
+    await database.exec(printMigration);
+    await database.exec(
+      `INSERT INTO students (student_code, name, class_id, nisn, birth_place)
+       VALUES ('NIS-1', 'Murid', 1, 'NISN-1', 'Kota');
+       INSERT INTO academic_terms (academic_year, semester, starts_on, ends_on)
+       VALUES ('2026/2027', 1, '2026-07-01', '2026-12-31');
+       INSERT INTO report_sections (student_id, term_id, section_key, content)
+       VALUES (1, 1, 'catatan_wali_kelas', 'Catatan untuk dicetak')`
+    );
 
     const settings = await database.query<{ count: number }>(
       'SELECT COUNT(*)::integer AS count FROM public.school_settings'
@@ -183,15 +197,26 @@ test('Supabase schema migrations are repeatable, private from API roles, and pre
       `SELECT relrowsecurity FROM pg_class
        WHERE oid = 'public.attendance_summaries'::regclass`
     );
+    const printFields = await database.query<{ count: number }>(
+      `SELECT COUNT(*)::integer AS count FROM information_schema.columns
+       WHERE table_schema = 'public' AND
+         ((table_name = 'students' AND column_name IN ('nisn', 'birth_date', 'photo_data'))
+          OR (table_name = 'school_settings' AND column_name IN ('npsn', 'postal_code', 'email')))`
+    );
+    const homeroomNotes = await database.query<{ content: string }>(
+      `SELECT content FROM report_sections WHERE section_key = 'catatan_wali_kelas'`
+    );
 
     assert.equal(settings.rows[0]?.count, 1);
-    assert.equal(students.rows[0]?.count, 0);
+    assert.equal(students.rows[0]?.count, 1);
     assert.deepEqual(access.rows[0], { anon_usage: false, anon_select: false });
     assert.equal(rls.rows[0]?.relrowsecurity, true);
     assert.deepEqual(migratedRoles.rows, [{ role: 'subject_teacher' }]);
     assert.deepEqual(privateRoles.rows[0], { anon_select: false });
     assert.deepEqual(homeroomAssignment.rows[0], { count: 1 });
     assert.equal(attendanceRls.rows[0]?.relrowsecurity, true);
+    assert.deepEqual(printFields.rows[0], { count: 6 });
+    assert.deepEqual(homeroomNotes.rows, [{ content: 'Catatan untuk dicetak' }]);
     await assert.rejects(
       database.query(
         `INSERT INTO public.users (name, username, password_hash, role)

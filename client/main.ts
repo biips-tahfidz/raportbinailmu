@@ -31,12 +31,49 @@ interface AppData {
   terms: Row[];
   rules: Row[];
   narratives: Row[];
-  settings: { name: string | null; logo_url: string | null; city: string | null; principal_name: string | null };
+  settings: {
+    name: string | null;
+    logo_url: string | null;
+    city: string | null;
+    npsn: string | null;
+    address: string | null;
+    postal_code: string | null;
+    village: string | null;
+    district: string | null;
+    regency: string | null;
+    province: string | null;
+    website: string | null;
+    email: string | null;
+  };
   users: UserRow[];
   attendanceImports: Row[];
   attendanceSummaries: Row[];
   teacherAssignments: TeachingAssignment[];
   homeroomClasses: number[];
+}
+interface StudentBiodata extends Row {
+  student_code: string;
+  name: string;
+  nisn: string | null;
+  birth_place: string | null;
+  birth_date: string | null;
+  gender: string | null;
+  religion: string | null;
+  previous_education: string | null;
+  address: string | null;
+  father_name: string | null;
+  mother_name: string | null;
+  father_occupation: string | null;
+  mother_occupation: string | null;
+  parent_street: string | null;
+  parent_village: string | null;
+  parent_district: string | null;
+  parent_city: string | null;
+  parent_province: string | null;
+  guardian_name: string | null;
+  guardian_occupation: string | null;
+  guardian_address: string | null;
+  photo_data: string | null;
 }
 interface ReportRow {
   student: { id: number; student_code: string; name: string; class_name: string };
@@ -66,6 +103,7 @@ let data: AppData | null = null;
 let screen = 'dashboard';
 let activeTermId = '';
 let attendanceClassId = '';
+let studentBiodata: StudentBiodata | null = null;
 let reportRows: ReportRow[] = [];
 let toastTimer = 0;
 let editing: { type: string; id: number } | null = null;
@@ -88,9 +126,9 @@ const esc = (value: unknown): string =>
     return entities[character]!;
   });
 
-async function localLogoDataUrl(file: File): Promise<string> {
+async function localImageDataUrl(file: File, label: string): Promise<string> {
   if (file.size === 0 || file.size > 1024 * 1024) {
-    throw new Error('Pilih logo berukuran maksimal 1 MB.');
+    throw new Error(`Pilih ${label} berukuran maksimal 1 MB.`);
   }
   const signature = new Uint8Array(await file.slice(0, 12).arrayBuffer());
   const mimeType =
@@ -111,7 +149,7 @@ async function localLogoDataUrl(file: File): Promise<string> {
           String.fromCharCode(...signature.slice(8, 12)) === 'WEBP'
           ? 'image/webp'
           : undefined;
-  if (!mimeType) throw new Error('Logo harus berupa gambar PNG, JPEG, atau WebP yang valid.');
+  if (!mimeType) throw new Error(`${label} harus berupa gambar PNG, JPEG, atau WebP yang valid.`);
   return new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.addEventListener('load', () => {
@@ -119,10 +157,10 @@ async function localLogoDataUrl(file: File): Promise<string> {
         const base64 = reader.result.slice(reader.result.indexOf(',') + 1);
         resolve(`data:${mimeType};base64,${base64}`);
       } else {
-        reject(new Error('File logo tidak dapat dibaca.'));
+        reject(new Error(`File ${label} tidak dapat dibaca.`));
       }
     });
-    reader.addEventListener('error', () => reject(new Error('File logo tidak dapat dibaca.')));
+    reader.addEventListener('error', () => reject(new Error(`File ${label} tidak dapat dibaca.`)));
     reader.readAsDataURL(new Blob([file], { type: mimeType }));
   });
 }
@@ -238,7 +276,9 @@ const navItems: [string, string][] = [
 
 function renderApp(): void {
   if (!data) return;
-  const title = navItems.find(([key]) => key === screen)?.[1] ?? 'Ringkasan';
+  const title = screen === 'student-biodata'
+    ? 'Biodata murid'
+    : navItems.find(([key]) => key === screen)?.[1] ?? 'Ringkasan';
   appRoot.innerHTML = `
     <div class="app-shell">
       <aside class="sidebar">
@@ -273,6 +313,7 @@ function empty(message: string): string {
 
 function renderScreen(): string {
   if (!data) return '';
+  if (screen === 'student-biodata') return renderStudentBiodata();
   if (screen === 'students') return renderStudents();
   if (screen === 'subjects') return renderSubjects();
   if (screen === 'assessment') return renderAssessments();
@@ -335,11 +376,51 @@ function renderStudents(): string {
       </article>
       <article class="card">
         <h3 class="section-title">Daftar siswa</h3>
-        ${data.students.length ? `<div class="table-wrap"><table><thead><tr><th>ID siswa</th><th>Nama</th><th>Rombel</th>${canManage ? '<th>Aksi</th>' : ''}</tr></thead><tbody>${data.students.map((student) => `<tr><td>${esc(student.student_code)}</td><td><strong>${esc(student.name)}</strong></td><td>${esc(student.class_name)}</td>${canManage ? `<td><div class="actions"><button class="button secondary small" data-edit="student" data-id="${esc(student.id)}">Edit</button><button class="button danger small" data-delete="student" data-id="${esc(student.id)}">Hapus</button></div></td>` : ''}</tr>`).join('')}</tbody></table></div>` : empty('Belum ada siswa.')}
+        ${data.students.length ? `<div class="table-wrap"><table><thead><tr><th>ID siswa</th><th>Nama</th><th>Rombel</th>${canManage || canEdit ? '<th>Aksi</th>' : ''}</tr></thead><tbody>${data.students.map((student) => `<tr><td>${esc(student.student_code)}</td><td><strong>${esc(student.name)}</strong></td><td>${esc(student.class_name)}</td>${canManage || canEdit ? `<td><div class="actions">${canEdit ? `<button class="button secondary small" data-edit-biodata="${esc(student.id)}">Biodata</button><button class="button secondary small" data-print-student="${esc(student.id)}" data-document="cover">Cover</button><button class="button secondary small" data-print-student="${esc(student.id)}" data-document="biodata">Cetak biodata</button>` : ''}${canManage ? `<button class="button secondary small" data-edit="student" data-id="${esc(student.id)}">Edit data dasar</button><button class="button danger small" data-delete="student" data-id="${esc(student.id)}">Hapus</button>` : ''}</div></td>` : ''}</tr>`).join('')}</tbody></table></div>` : empty('Belum ada siswa.')}
         ${editingStudent ? `<hr class="divider" /><h3 class="section-title">Edit siswa</h3><form class="stack" data-action="editStudent"><input type="hidden" name="id" value="${esc(editingStudent.id)}" /><div class="form-grid"><div class="field"><label>ID siswa</label><input name="studentCode" value="${esc(editingStudent.student_code)}" required /></div><div class="field"><label>Nama siswa</label><input name="name" value="${esc(editingStudent.name)}" required /></div><div class="field full"><label>Rombel</label><select name="classId" required>${data.classes.map((room) => `<option value="${esc(room.id)}" ${Number(editingStudent.class_id) === Number(room.id) ? 'selected' : ''}>${esc(room.name)} · Kelas ${esc(room.grade)}</option>`).join('')}</select></div></div><p class="hint">ID/rombel tidak dapat diubah setelah data digunakan; nama dikunci setelah rapor mulai ditinjau.</p><div class="actions"><button class="button primary" type="submit">Simpan perubahan</button><button class="button secondary" type="button" data-edit-cancel>Batal</button></div></form>` : ''}
         ${canEdit ? `<hr class="divider" /><h3 class="section-title">Tambah siswa</h3><form class="stack" data-action="student"><div class="form-grid"><div class="field"><label>ID siswa</label><input name="studentCode" required /></div><div class="field"><label>Nama siswa</label><input name="name" required /></div><div class="field full"><label>Rombel</label><select name="classId" required>${data.classes.map((room) => `<option value="${esc(room.id)}">${esc(room.name)} · Kelas ${esc(room.grade)}</option>`).join('')}</select></div></div><button class="button primary" type="submit" ${data.classes.length ? '' : 'disabled'}>Simpan siswa</button></form>` : ''}
       </article>
     </div>`;
+}
+
+function renderStudentBiodata(): string {
+  if (!data || !studentBiodata) return empty('Pilih siswa dari daftar untuk mengisi biodata.');
+  const student = studentBiodata;
+  const field = (name: string, label: string, value: unknown, type = 'text'): string =>
+    `<div class="field"><label>${label}</label><input name="${name}" type="${type}" value="${esc(value)}" /></div>`;
+  const textarea = (name: string, label: string, value: unknown): string =>
+    `<div class="field full"><label>${label}</label><textarea name="${name}" rows="2">${esc(value)}</textarea></div>`;
+  return `
+    ${pageHead('Data murid', 'Biodata murid', `${student.name} · ${student.student_code}`, '<button class="button secondary" type="button" data-screen="students">Kembali ke daftar siswa</button>')}
+    <article class="card">
+      <form class="stack" data-action="studentBiodata">
+        <input type="hidden" name="id" value="${esc(student.id)}" />
+        <div class="form-grid">
+          ${field('nisn', 'NISN', student.nisn)}
+          ${field('birthPlace', 'Tempat lahir', student.birth_place)}
+          ${field('birthDate', 'Tanggal lahir', student.birth_date, 'date')}
+          <div class="field"><label>Jenis kelamin</label><select name="gender"><option value="">Pilih</option><option value="Laki-laki" ${student.gender === 'Laki-laki' ? 'selected' : ''}>Laki-laki</option><option value="Perempuan" ${student.gender === 'Perempuan' ? 'selected' : ''}>Perempuan</option></select></div>
+          ${field('religion', 'Agama', student.religion)}
+          ${field('previousEducation', 'Pendidikan sebelumnya', student.previous_education)}
+          ${textarea('address', 'Alamat murid', student.address)}
+          ${field('fatherName', 'Nama ayah', student.father_name)}
+          ${field('motherName', 'Nama ibu', student.mother_name)}
+          ${field('fatherOccupation', 'Pekerjaan ayah', student.father_occupation)}
+          ${field('motherOccupation', 'Pekerjaan ibu', student.mother_occupation)}
+          ${field('parentStreet', 'Alamat orang tua — jalan', student.parent_street)}
+          ${field('parentVillage', 'Alamat orang tua — desa/kelurahan', student.parent_village)}
+          ${field('parentDistrict', 'Alamat orang tua — kecamatan', student.parent_district)}
+          ${field('parentCity', 'Alamat orang tua — kabupaten/kota', student.parent_city)}
+          ${field('parentProvince', 'Alamat orang tua — provinsi', student.parent_province)}
+          ${field('guardianName', 'Nama wali murid', student.guardian_name)}
+          ${field('guardianOccupation', 'Pekerjaan wali murid', student.guardian_occupation)}
+          ${textarea('guardianAddress', 'Alamat wali murid', student.guardian_address)}
+          <div class="field full"><label>Pas foto murid (PNG, JPEG, atau WebP · maks. 1 MB)</label><input name="photoFile" type="file" accept="image/png,image/jpeg,image/webp" />${student.photo_data ? `<img class="student-photo-preview" src="${esc(student.photo_data)}" alt="Pas foto murid" /><label class="check-option"><input name="clearPhoto" type="checkbox" value="true" /><span>Hapus pas foto</span></label>` : ''}</div>
+        </div>
+        <p class="hint">NIS mengikuti ID siswa. Foto dan biodata digunakan untuk lembar identitas dan cover cetak; data kosong akan dicetak sebagai garis kosong atau tanda pisah.</p>
+        <div class="actions"><button class="button primary" type="submit">Simpan biodata</button><button class="button secondary" type="button" data-screen="students">Batal</button></div>
+      </form>
+    </article>`;
 }
 
 function renderSubjects(): string {
@@ -493,7 +574,33 @@ function renderReports(): string {
       </tbody></table>` : empty(activeTerm ? 'Belum ada data rapor untuk periode ini.' : 'Tambahkan periode rapor di Pengaturan.')}
     </div></article>
     <p class="hint">Rapor mensyaratkan bobot yang tersimpan, asesmen sesuai semua jenis berbobot, narasi yang sudah ditinjau guru, dan setidaknya satu data kehadiran dalam rentang periode. Isi kokurikuler, profil, dan ekstrakurikuler dapat dilengkapi wali kelas.</p>
-    ${hasRole('homeroom_teacher') ? `<article class="card" style="margin-top:18px"><h3 class="section-title">Bagian rapor tambahan</h3><p class="hint">Kokurikuler, perkembangan profil, dan ekstrakurikuler bersifat opsional. Bagian kosong tidak ditampilkan pada rapor cetak.</p><form class="stack" data-action="section"><div class="form-grid"><div class="field"><label>Siswa</label><select name="studentId" required>${data.students.map((student) => `<option value="${esc(student.id)}">${esc(student.name)} · ${esc(student.class_name)}</option>`).join('')}</select></div><div class="field"><label>Bagian</label><select name="sectionKey"><option value="kokurikuler">Kokurikuler</option><option value="profil">Perkembangan profil</option><option value="ekstrakurikuler">Ekstrakurikuler</option></select></div><div class="field full"><label>Catatan (kosongkan untuk menghapus dari rapor)</label><textarea name="content" maxlength="2000">${esc(rows.find((row) => row.student.id === Number(data!.students[0]?.id))?.sections.kokurikuler || '')}</textarea></div></div><input type="hidden" name="termId" value="${esc(activeTermId)}" /><button class="button primary" type="submit" ${data.students.length ? '' : 'disabled'}>Simpan bagian</button></form></article>` : ''}`;
+    ${hasRole('homeroom_teacher') ? renderHomeroomReportForms(rows) : ''}`;
+}
+
+function renderHomeroomReportForms(rows: ReportRow[]): string {
+  if (!data) return '';
+  const homeroomStudents = hasRole('principal')
+    ? data.students
+    : data.students.filter((student) => data!.homeroomClasses.includes(Number(student.class_id)));
+  const firstStudentId = homeroomStudents[0]?.id;
+  const forms: [string, string, string, string][] = [
+    ['kokurikuler', 'Kokurikuler', 'Tuliskan kegiatan/tema dan perkembangan murid yang akan dicetak.', 'Contoh: Ananda menunjukkan kolaborasi dan kreativitas dalam kegiatan ...'],
+    ['ekstrakurikuler', 'Ekstrakurikuler', 'Satu kegiatan per baris dengan format Nama kegiatan | Keterangan.', 'Pramuka | Ananda berpartisipasi aktif dan bekerja sama dengan kelompok.'],
+    ['catatan_wali_kelas', 'Catatan wali kelas', 'Catatan akan dicetak pada lembar rapor.', 'Tuliskan catatan wali kelas untuk murid.'],
+    ['profil', 'Perkembangan profil (opsional)', 'Bagian tambahan; isi bila sekolah menggunakannya.', '']
+  ];
+  return `<article class="card" style="margin-top:18px"><h3 class="section-title">Isian rapor wali kelas</h3><p class="hint">Bagian ini hanya tersedia untuk wali kelas. Isi kokurikuler, ekstrakurikuler, dan catatan wali kelas sebelum rapor difinalkan.</p>
+    ${forms.map(([key, title, description, placeholder]) => {
+     const current = rows.find((row) => row.student.id === Number(firstStudentId))?.sections[key] ?? '';
+     return `<form class="stack report-section-form" data-action="section">
+       <div class="field"><label>Siswa</label><select name="studentId" required>${homeroomStudents.map((student) => `<option value="${esc(student.id)}">${esc(student.name)} · ${esc(student.class_name)}</option>`).join('')}</select></div>
+       <input type="hidden" name="sectionKey" value="${key}" />
+       <input type="hidden" name="termId" value="${esc(activeTermId)}" />
+       <div class="field"><label>${title}</label><textarea name="content" maxlength="4000" rows="${key === 'ekstrakurikuler' ? 4 : 3}" placeholder="${esc(placeholder)}">${esc(current)}</textarea><span class="hint">${description}</span></div>
+       <button class="button secondary" type="submit" ${homeroomStudents.length ? '' : 'disabled'}>Simpan ${title.toLocaleLowerCase('id-ID')}</button>
+     </form>`;
+    }).join('')}
+  </article>`;
 }
 
 function renderRoleChoices(selectedRoles: readonly Role[]): string {
@@ -535,7 +642,7 @@ function renderSettings(): string {
     <div class="grid two">
       <article class="card"><h3 class="section-title">Identitas sekolah</h3>
         ${settings.logo_url ? `<img class="school-logo-preview" src="${esc(settings.logo_url)}" alt="Logo sekolah saat ini" />` : ''}
-        ${isPrincipal ? `<form class="stack" data-action="settings"><div class="field"><label>Nama sekolah (opsional)</label><input name="name" value="${esc(settings.name)}" /></div><div class="field"><label>Unggah logo dari komputer (PNG, JPEG, atau WebP · maks. 1 MB)</label><input name="logoFile" type="file" accept="image/png,image/jpeg,image/webp" /></div>${settings.logo_url ? '<label class="check-option"><input name="clearLogo" type="checkbox" value="true" /><span>Hapus logo saat ini</span></label>' : ''}<div class="field"><label>Kota (opsional)</label><input name="city" value="${esc(settings.city)}" /></div><div class="field"><label>Nama kepala sekolah (opsional)</label><input name="principalName" value="${esc(settings.principal_name)}" /></div><p class="hint">Pilih file untuk mengganti logo atau centang hapus logo. Jika tidak memilih salah satu, logo saat ini tetap tersimpan.</p><button class="button primary" type="submit">Simpan identitas</button></form>` : `<div class="callout warning">Hanya kepala sekolah yang dapat mengedit identitas sekolah.</div>`}
+        ${isPrincipal ? renderSchoolSettingsForm(settings) : `<div class="callout warning">Hanya kepala sekolah yang dapat mengedit identitas sekolah.</div>`}
       </article>
       <div class="stack">
         <article class="card"><h3 class="section-title">Periode akademik</h3>${data.terms.length ? `<div class="list">${data.terms.map((term) => `<div class="list-row"><div><strong>${esc(term.academic_year)} · Semester ${esc(term.semester)}</strong><small>${esc(term.starts_on)} sampai ${esc(term.ends_on)}</small></div>${isPrincipal ? `<div class="actions"><button class="button secondary small" data-edit="term" data-id="${esc(term.id)}">Edit</button><button class="button danger small" data-delete="term" data-id="${esc(term.id)}">Hapus</button></div>` : ''}</div>`).join('')}</div>` : empty('Belum ada periode.')}
@@ -550,10 +657,53 @@ function renderSettings(): string {
     </div>`;
 }
 
+function renderSchoolSettingsForm(settings: AppData['settings']): string {
+  const field = (name: string, setting: keyof AppData['settings'], label: string): string =>
+    `<div class="field"><label>${label}</label><input name="${name}" value="${esc(settings[setting])}" /></div>`;
+  return `<form class="stack" data-action="settings">
+    <div class="form-grid">
+      ${field('name', 'name', 'Nama sekolah')}
+      ${field('npsn', 'npsn', 'NPSN')}
+      <div class="field full"><label>Alamat sekolah (jalan)</label><input name="address" value="${esc(settings.address)}" /></div>
+      ${field('postalCode', 'postal_code', 'Kode pos')}
+      ${field('village', 'village', 'Desa/kelurahan')}
+      ${field('district', 'district', 'Kecamatan')}
+      ${field('regency', 'regency', 'Kabupaten/kota')}
+      ${field('province', 'province', 'Provinsi')}
+      ${field('city', 'city', 'Kota untuk tanggal dan tempat tanda tangan')}
+      ${field('website', 'website', 'Website')}
+      ${field('email', 'email', 'E-mail')}
+      <div class="field full"><label>Unggah logo dari komputer (PNG, JPEG, atau WebP · maks. 1 MB)</label><input name="logoFile" type="file" accept="image/png,image/jpeg,image/webp" /></div>
+      ${settings.logo_url ? '<label class="check-option"><input name="clearLogo" type="checkbox" value="true" /><span>Hapus logo saat ini</span></label>' : ''}
+    </div>
+    <p class="hint">Lengkapi profil sekolah untuk dicetak pada cover rapor. Nama kepala sekolah sengaja tidak dicetak agar dapat ditandatangani manual. Jika logo tidak diganti atau dihapus, logo yang tersimpan tetap digunakan.</p>
+    <button class="button primary" type="submit">Simpan identitas sekolah</button>
+  </form>`;
+}
+
 async function handleSubmit(form: HTMLFormElement): Promise<void> {
   const action = form.dataset.action;
   const formData = new FormData(form);
   const fields = Object.fromEntries(formData.entries());
+  if (action === 'studentBiodata') {
+    const photoFile = formData.get('photoFile');
+    const body: Record<string, unknown> = Object.fromEntries(formData.entries());
+    delete body.photoFile;
+    if (photoFile instanceof File && photoFile.size > 0) {
+      body.photoData = await localImageDataUrl(photoFile, 'pas foto');
+    }
+    body.clearPhoto = formData.get('clearPhoto') === 'true';
+    await request(`/api/students/${encodeURIComponent(String(fields.id))}/biodata`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    screen = 'students';
+    studentBiodata = null;
+    await refresh();
+    showToast('Biodata siswa berhasil disimpan.');
+    return;
+  }
   if (action === 'setup' || action === 'login') {
     const result = await request<{ user: User }>(`/api/auth/${action}`, {
       method: 'POST',
@@ -659,7 +809,7 @@ async function handleSubmit(form: HTMLFormElement): Promise<void> {
   if (action === 'settings') {
     const logoFile = formData.get('logoFile');
     if (logoFile instanceof File && logoFile.size > 0) {
-      normalized.logoData = await localLogoDataUrl(logoFile);
+      normalized.logoData = await localImageDataUrl(logoFile, 'logo');
     }
   }
   await request(endpoint, {
@@ -750,6 +900,29 @@ appRoot.addEventListener('click', async (event) => {
     const form = allPresentButton.closest<HTMLFormElement>('form[data-action="manualAttendance"]');
     form?.querySelectorAll<HTMLInputElement>('input[name^="alpha-"], input[name^="excused-"], input[name^="sick-"]')
       .forEach((input) => { input.value = '0'; });
+    return;
+  }
+  const biodataButton = target.closest<HTMLButtonElement>('[data-edit-biodata]');
+  if (biodataButton?.dataset.editBiodata) {
+    try {
+      const result = await request<{ student: StudentBiodata }>(
+        `/api/students/${encodeURIComponent(biodataButton.dataset.editBiodata)}/biodata`
+      );
+      studentBiodata = result.student;
+      screen = 'student-biodata';
+      renderApp();
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Biodata tidak dapat dibuka.', true);
+    }
+    return;
+  }
+  const printStudentButton = target.closest<HTMLButtonElement>('[data-print-student]');
+  if (printStudentButton?.dataset.printStudent && printStudentButton.dataset.document) {
+    window.open(
+      `/report.html?studentId=${encodeURIComponent(printStudentButton.dataset.printStudent)}&type=${encodeURIComponent(printStudentButton.dataset.document)}`,
+      '_blank',
+      'noopener'
+    );
     return;
   }
   const deleteButton = target.closest<HTMLButtonElement>('[data-delete]');

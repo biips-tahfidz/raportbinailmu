@@ -1,13 +1,64 @@
 export {};
 
+interface SchoolSettings {
+  name: string | null;
+  logo_url: string | null;
+  city: string | null;
+  npsn: string | null;
+  address: string | null;
+  postal_code: string | null;
+  village: string | null;
+  district: string | null;
+  regency: string | null;
+  province: string | null;
+  website: string | null;
+  email: string | null;
+}
+
+interface StudentProfile {
+  id: number;
+  student_code: string;
+  name: string;
+  class_name: string;
+  grade: number;
+  phase: string;
+  nisn: string | null;
+  birth_place: string | null;
+  birth_date: string | null;
+  gender: string | null;
+  religion: string | null;
+  previous_education: string | null;
+  address: string | null;
+  father_name: string | null;
+  mother_name: string | null;
+  father_occupation: string | null;
+  mother_occupation: string | null;
+  parent_street: string | null;
+  parent_village: string | null;
+  parent_district: string | null;
+  parent_city: string | null;
+  parent_province: string | null;
+  guardian_name: string | null;
+  guardian_occupation: string | null;
+  guardian_address: string | null;
+  photo_data: string | null;
+}
+
 interface ReportResponse {
-  student: { student_code: string; name: string; class_name: string; grade: number };
+  student: StudentProfile;
   term: { academic_year: string; semester: number };
   subjects: { name: string; score: number | null; narrative: string | null }[];
   sections: Record<string, string>;
   attendance: Record<string, number>;
-  settings: { name: string | null; logo_url: string | null; city: string | null; principal_name: string | null };
+  settings: SchoolSettings;
+  homeroomTeacher: string;
   state: string;
+}
+
+interface PrintStudentResponse {
+  student: StudentProfile;
+  settings: SchoolSettings;
+  homeroomTeacher: string;
 }
 
 const root = document.querySelector<HTMLElement>('#report')!;
@@ -18,62 +69,167 @@ const esc = (value: unknown): string =>
     const entities: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
     return entities[character]!;
   });
+const display = (value: unknown): string => {
+  const text = String(value ?? '').trim();
+  return text ? esc(text) : '—';
+};
+const today = (): string =>
+  new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'long', year: 'numeric' }).format(new Date());
+const schoolAddress = (settings: SchoolSettings): string =>
+  [settings.address, settings.village, settings.district, settings.regency, settings.province]
+    .filter((part) => part?.trim())
+    .join(', ');
 
 async function load(): Promise<void> {
   const params = new URLSearchParams(location.search);
   const studentId = params.get('studentId');
   const termId = params.get('termId');
-  if (!studentId || !termId) throw new Error('Tautan rapor tidak lengkap.');
+  const type = params.get('type') ?? 'report';
+  if (!studentId) throw new Error('Tautan cetak tidak lengkap.');
+
+  if (type === 'cover' || type === 'biodata') {
+    const response = await fetch(`/api/print/student/${encodeURIComponent(studentId)}`);
+    const result = (await response.json()) as PrintStudentResponse & { error?: string };
+    if (!response.ok) throw new Error(result.error ?? 'Data murid tidak dapat dibuka.');
+    root.innerHTML = type === 'cover' ? renderCover(result) : renderBiodata(result);
+    document.title = `${type === 'cover' ? 'Cover' : 'Identitas murid'} — ${result.student.name}`;
+    printButton.disabled = false;
+    return;
+  }
+  if (!termId) throw new Error('Tautan rapor tidak lengkap.');
   const response = await fetch(`/api/report/${encodeURIComponent(studentId)}?termId=${encodeURIComponent(termId)}`);
   const result = (await response.json()) as ReportResponse & { error?: string };
   if (!response.ok) throw new Error(result.error ?? 'Rapor tidak dapat dibuka.');
   if (result.state !== 'finalized') throw new Error('Rapor belum difinalisasi.');
+  root.innerHTML = renderReport(result);
+  document.title = `Rapor ${result.student.name} — ${result.settings.name || 'Rapor Bina Ilmu'}`;
+  printButton.disabled = false;
+}
 
-  const schoolName = result.settings.name
-    ? `<h1>${esc(result.settings.name)}</h1>`
-    : '<h1>Laporan Hasil Belajar</h1>';
-  const logo = result.settings.logo_url
-    ? `<img src="${esc(result.settings.logo_url)}" alt="Logo sekolah" />`
-    : '';
-  const schoolCity = result.settings.city ? `<p>${esc(result.settings.city)}</p>` : '';
-  const schoolHeading = result.settings.name
-    ? `<p>Laporan Hasil Belajar Peserta Didik</p>`
-    : '';
+function renderCover(result: PrintStudentResponse): string {
+  const { student, settings } = result;
+  const logo = settings.logo_url
+    ? `<img class="cover-logo" src="${esc(settings.logo_url)}" alt="Logo sekolah" />`
+    : '<div class="cover-logo-placeholder">Logo sekolah</div>';
+  const schoolFields: [string, unknown][] = [
+    ['Nama Sekolah', settings.name],
+    ['NPSN', settings.npsn],
+    ['Alamat Sekolah', settings.address],
+    ['Kode Pos', settings.postal_code],
+    ['Desa / Kelurahan', settings.village],
+    ['Kecamatan', settings.district],
+    ['Kabupaten / Kota', settings.regency],
+    ['Provinsi', settings.province],
+    ['Website', settings.website],
+    ['E-mail', settings.email]
+  ];
+  return `
+    <article class="print-page cover-front">
+      <header class="cover-heading">
+        <h1>LAPORAN</h1>
+        <h2>HASIL BELAJAR MURID</h2>
+        <h2>${esc(settings.name?.toLocaleUpperCase('id-ID') || 'NAMA SEKOLAH')}</h2>
+      </header>
+      ${logo}
+      <div class="cover-student">
+        <div>Nama Murid</div><strong>${display(student.name)}</strong>
+        <div>NISN / NIS</div><strong>${display(student.nisn)} / ${display(student.student_code)}</strong>
+      </div>
+      <footer class="cover-ministry"><strong>KEMENTERIAN PENDIDIKAN DASAR DAN MENENGAH</strong><strong>REPUBLIK INDONESIA</strong></footer>
+    </article>
+    <article class="print-page school-cover">
+      <header class="school-cover-heading"><h1>LAPORAN</h1><h2>HASIL BELAJAR MURID</h2><p>SEKOLAH DASAR (SD)</p></header>
+      ${settings.logo_url ? `<img class="school-watermark" src="${esc(settings.logo_url)}" alt="" />` : ''}
+      <dl class="school-details">${schoolFields.map(([label, value]) => `<div><dt>${label}</dt><dd>${display(value)}</dd></div>`).join('')}</dl>
+    </article>`;
+}
+
+function renderBiodata(result: PrintStudentResponse): string {
+  const { student, settings } = result;
+  const addressFields: [string, unknown][] = [
+    ['Jalan', student.parent_street],
+    ['Kelurahan/Desa', student.parent_village],
+    ['Kecamatan', student.parent_district],
+    ['Kabupaten/Kota', student.parent_city],
+    ['Provinsi', student.parent_province]
+  ];
+  return `
+    <article class="print-page biodata-page">
+      <h1>IDENTITAS MURID</h1>
+      <h2>${esc(settings.name?.toLocaleUpperCase('id-ID') || 'NAMA SEKOLAH')}</h2>
+      <ol class="biodata-list">
+        <li><span>Nama Murid</span><strong>${display(student.name)}</strong></li>
+        <li><span>NIS / NISN</span><strong>${display(student.student_code)} / ${display(student.nisn)}</strong></li>
+        <li><span>Tempat / Tanggal Lahir</span><strong>${display(student.birth_place)} / ${student.birth_date ? esc(new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${student.birth_date}T00:00:00Z`))) : '—'}</strong></li>
+        <li><span>Jenis Kelamin</span><strong>${display(student.gender)}</strong></li>
+        <li><span>Agama</span><strong>${display(student.religion)}</strong></li>
+        <li><span>Pendidikan Sebelumnya</span><strong>${display(student.previous_education)}</strong></li>
+        <li><span>Alamat Murid</span><strong>${display(student.address)}</strong></li>
+        <li><span>Nama Orang Tua</span><strong class="sub-lines">a. Ayah: ${display(student.father_name)}<br />b. Ibu: ${display(student.mother_name)}</strong></li>
+        <li><span>Pekerjaan Orang Tua</span><strong class="sub-lines">a. Ayah: ${display(student.father_occupation)}<br />b. Ibu: ${display(student.mother_occupation)}</strong></li>
+        <li><span>Alamat Orang Tua</span><strong class="sub-lines">${addressFields.map(([label, value], index) => `${String.fromCharCode(97 + index)}. ${label}: ${display(value)}`).join('<br />')}</strong></li>
+        <li><span>Wali Murid</span><strong class="sub-lines">a. Nama Wali: ${display(student.guardian_name)}<br />b. Pekerjaan Wali: ${display(student.guardian_occupation)}<br />c. Alamat Wali: ${display(student.guardian_address)}</strong></li>
+      </ol>
+      <div class="biodata-signature"><div>${display(settings.city)}, ${today()}<strong>Kepala Sekolah</strong><div class="signature-photo">${student.photo_data ? `<img src="${esc(student.photo_data)}" alt="Pas foto murid" />` : '<span>Pas foto 3 × 4</span>'}</div><span class="manual-signature-line"></span></div></div>
+    </article>`;
+}
+
+function renderReport(result: ReportResponse): string {
+  const { student, term, settings } = result;
+  const logo = settings.logo_url ? `<img src="${esc(settings.logo_url)}" alt="Logo sekolah" />` : '';
+  const address = schoolAddress(settings);
   const section = (key: string, title: string): string => {
     const content = result.sections[key];
     if (!content) return '';
-    return `<h2>${esc(title)}</h2><div class="report-section">${esc(content)}</div>`;
+    return `<section class="report-box"><h2>${title}</h2><div class="report-section">${esc(content)}</div></section>`;
   };
-  const attendanceLabels: Record<string, string> = { H: 'Hadir', A: 'Alfa', I: 'Izin', S: 'Sakit' };
-
-  root.innerHTML = `
-    <header class="report-header">${logo}<div>${schoolName}${schoolHeading}${schoolCity}</div></header>
-    <div class="report-title">Rapor Semester ${esc(result.term.semester)}<br />Tahun Ajaran ${esc(result.term.academic_year)}</div>
-    <div class="identity">
-      <div><span>Nama peserta didik</span><br /><strong>${esc(result.student.name)}</strong></div>
-      <div><span>ID siswa</span><br /><strong>${esc(result.student.student_code)}</strong></div>
-      <div><span>Kelas</span><br /><strong>${esc(result.student.grade)} · ${esc(result.student.class_name)}</strong></div>
-      <div><span>Fase</span><br /><strong>${result.student.grade < 3 ? 'A' : result.student.grade < 5 ? 'B' : 'C'}</strong></div>
-    </div>
-    <h2>Capaian pembelajaran</h2>
-    <table class="report-table"><thead><tr><th style="width:28px">No.</th><th>Mata pelajaran</th><th style="width:72px">Nilai</th><th>Catatan capaian</th></tr></thead><tbody>
-      ${result.subjects.map((subject, index) => `<tr><td>${index + 1}</td><td>${esc(subject.name)}</td><td>${subject.score === null ? '—' : esc(subject.score)}</td><td>${esc(subject.narrative)}</td></tr>`).join('')}
-    </tbody></table>
-    ${section('kokurikuler', 'Kokurikuler')}
-    ${section('profil', 'Perkembangan profil')}
-    ${section('ekstrakurikuler', 'Ekstrakurikuler')}
-    <h2>Kehadiran</h2>
-    <div class="attendance-summary">${Object.entries(attendanceLabels).map(([key, label]) => `<span><strong>${label}:</strong> ${result.attendance[key] ?? 0} hari</span>`).join('')}</div>
-    <div class="signatures">
-      <div>Orang tua / wali<div class="signature-space"></div><div>________________________</div></div>
-      <div>${esc(result.settings.city || 'Tempat')},<div class="signature-space"></div><div class="signature-name">${esc(result.settings.principal_name || 'Kepala sekolah')}</div></div>
-    </div>`;
-  printButton.disabled = false;
+  const extracurricular = (result.sections.ekstrakurikuler ?? '')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line, index) => {
+      const [name, ...description] = line.split('|');
+      return `<tr><td>${index + 1}</td><td>${display(name)}</td><td>${display(description.join('|'))}</td></tr>`;
+    });
+  const attendanceLabels: [string, string][] = [
+    ['S', 'Sakit'],
+    ['I', 'Izin'],
+    ['A', 'Tanpa keterangan']
+  ];
+  return `
+    <article class="print-page report-print">
+      <header class="report-header">${logo}<div><h1>${display(settings.name || 'Laporan Hasil Belajar')}</h1><p>${display(address)}</p></div></header>
+      <h2 class="report-document-title">LAPORAN HASIL BELAJAR<br />(RAPOR)</h2>
+      <div class="report-identity">
+        <div><strong>Nama Murid</strong><span>${display(student.name)}</span><strong>Kelas</strong><span>${display(student.grade)} ${display(student.class_name)}</span></div>
+        <div><strong>NIS / NISN</strong><span>${display(student.student_code)} / ${display(student.nisn)}</span><strong>Fase</strong><span>${display(student.phase)}</span></div>
+        <div><strong>Sekolah</strong><span>${display(settings.name)}</span><strong>Semester</strong><span>${term.semester === 1 ? 'Ganjil' : 'Genap'}</span></div>
+        <div><strong>Alamat</strong><span>${display(address)}</span><strong>Tahun Ajaran</strong><span>${display(term.academic_year)}</span></div>
+      </div>
+      <h2 class="report-subtitle">A. Mata Pelajaran</h2>
+      <table class="report-table"><thead><tr><th>No</th><th>Mata Pelajaran</th><th>Nilai Akhir</th><th>Capaian Kompetensi</th></tr></thead><tbody>
+        ${result.subjects.map((subject, index) => `<tr><td>${index + 1}</td><td>${esc(subject.name)}</td><td>${subject.score === null ? '—' : esc(subject.score)}</td><td>${display(subject.narrative)}</td></tr>`).join('')}
+      </tbody></table>
+      ${section('kokurikuler', 'Kokurikuler')}
+      ${result.sections.profil ? section('profil', 'Perkembangan Profil') : ''}
+      ${extracurricular.length ? `<table class="report-table extracurricular-table"><thead><tr><th>No</th><th>Ekstrakurikuler</th><th>Keterangan</th></tr></thead><tbody>${extracurricular.join('')}</tbody></table>` : ''}
+      <div class="report-lower-grid">
+        <section class="report-box"><h2>Ketidakhadiran</h2><table class="attendance-table">${attendanceLabels.map(([key, label]) => `<tr><td>${label}</td><td>${result.attendance[key] ?? 0} Hari</td></tr>`).join('')}</table></section>
+        <section class="report-box"><h2>Catatan Wali Kelas</h2><div class="report-section note-area">${esc(result.sections.catatan_wali_kelas || '—')}</div></section>
+      </div>
+      <section class="report-box parent-response"><h2>Tanggapan Orang Tua / Wali</h2><div></div></section>
+      <p class="report-date">${display(settings.city)}, ${today()}</p>
+      <div class="report-signatures">
+        <div><strong>Orang Tua / Wali Murid</strong><span></span><i></i></div>
+        <div><strong>Wali Kelas</strong><span></span><b>${display(result.homeroomTeacher)}</b></div>
+      </div>
+      <div class="principal-signature"><strong>Kepala Sekolah</strong><span></span></div>
+    </article>`;
 }
 
 printButton.addEventListener('click', () => window.print());
 void load().catch((error: unknown) => {
-  root.innerHTML = `<div class="callout error">${esc(error instanceof Error ? error.message : 'Rapor tidak dapat dibuka.')}</div>`;
-  toast.textContent = error instanceof Error ? error.message : 'Rapor tidak dapat dibuka.';
+  root.innerHTML = `<div class="callout error">${esc(error instanceof Error ? error.message : 'Dokumen tidak dapat dibuka.')}</div>`;
+  toast.textContent = error instanceof Error ? error.message : 'Dokumen tidak dapat dibuka.';
   toast.classList.add('show', 'error-toast');
 });

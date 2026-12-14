@@ -45,6 +45,19 @@ interface AuthenticatedRequest extends Request {
   user?: User;
 }
 
+function optionalText(value: unknown, label: string, maxLength = 500): string | null {
+  if (value == null || value === '') return null;
+  if (typeof value !== 'string' || value.trim().length > maxLength) {
+    throw new Error(`${label} tidak valid (maksimal ${maxLength} karakter).`);
+  }
+  return value.trim() || null;
+}
+
+function optionalDate(value: unknown, label: string): string | null {
+  if (value == null || value === '') return null;
+  return safeDate(value, label);
+}
+
 class AuthenticationError extends Error {}
 
 const app = express();
@@ -61,6 +74,27 @@ app.use(express.static(join(process.cwd(), 'public')));
 
 function fail(res: Response, status: number, message: string): void {
   res.status(status).json({ error: message });
+}
+
+async function assertStudentClassAccess(user: User, classId: number): Promise<void> {
+  if (hasRole(user.roles, 'principal')) return;
+  if (
+    (hasRole(user.roles, 'homeroom_teacher') &&
+      await one(
+        'SELECT 1 FROM homeroom_class_assignments WHERE user_id = ? AND class_id = ?',
+        user.id,
+        classId
+      )) ||
+    (hasRole(user.roles, 'subject_teacher') &&
+      await one(
+        'SELECT 1 FROM teacher_assignments WHERE user_id = ? AND class_id = ? LIMIT 1',
+        user.id,
+        classId
+      ))
+  ) {
+    return;
+  }
+  throw new Error('Anda tidak memiliki akses ke biodata siswa pada rombel ini.');
 }
 
 function route(
@@ -642,7 +676,11 @@ app.get(
          ORDER BY narratives.updated_at DESC`,
         ...(restrictToTeachingAssignments ? [user.id] : [])
       );
-    const settings = await one('SELECT name, logo_url, city, principal_name FROM school_settings WHERE id = 1');
+    const settings = await one(
+      `SELECT name, logo_url, city, principal_name, npsn, address, postal_code,
+              village, district, regency, province, website, email
+       FROM school_settings WHERE id = 1`
+    );
     const users =
       hasRole(user.roles, 'principal')
         ? await many(
@@ -868,10 +906,6 @@ app.post(
   requireAuth,
   requireRole('principal'),
   route(async (req, res) => {
-    const cleanOptional = (value: unknown, field: string, max = 250): string | null => {
-      if (value == null || value === '') return null;
-      return requireText(value, field, max);
-    };
     const logoData = validateLogoData(req.body.logoData);
     const clearLogo = req.body.clearLogo === true || req.body.clearLogo === 'true';
     const currentSettings = await one<{ logo_url: string | null }>(
@@ -879,11 +913,23 @@ app.post(
     );
     const logoUrl = logoData ?? (clearLogo ? null : currentSettings?.logo_url ?? null);
     await execute(
-      `UPDATE school_settings SET name = ?, logo_url = ?, city = ?, principal_name = ? WHERE id = 1`,
-      cleanOptional(req.body.name, 'Nama sekolah'),
+      `UPDATE school_settings SET
+         name = ?, logo_url = ?, city = ?, principal_name = ?, npsn = ?, address = ?,
+         postal_code = ?, village = ?, district = ?, regency = ?, province = ?, website = ?, email = ?
+       WHERE id = 1`,
+      optionalText(req.body.name, 'Nama sekolah', 250),
       logoUrl,
-      cleanOptional(req.body.city, 'Kota'),
-      cleanOptional(req.body.principalName, 'Nama kepala sekolah')
+      optionalText(req.body.city, 'Kota', 250),
+      optionalText(req.body.principalName, 'Nama kepala sekolah', 250),
+      optionalText(req.body.npsn, 'NPSN', 30),
+      optionalText(req.body.address, 'Alamat sekolah'),
+      optionalText(req.body.postalCode, 'Kode pos', 20),
+      optionalText(req.body.village, 'Desa/kelurahan', 150),
+      optionalText(req.body.district, 'Kecamatan', 150),
+      optionalText(req.body.regency, 'Kabupaten/kota', 150),
+      optionalText(req.body.province, 'Provinsi', 150),
+      optionalText(req.body.website, 'Website', 250),
+      optionalText(req.body.email, 'E-mail', 250)
     );
     await audit(req.user!.id, 'update_school_identity', 'school_settings');
     res.json({ ok: true });
@@ -1014,6 +1060,80 @@ app.post(
     );
     await audit(req.user!.id, 'create_student', 'student', result!.id);
     res.status(201).json({ ok: true });
+  })
+);
+
+app.get(
+  '/api/students/:id/biodata',
+  requireAuth,
+  requireRole('principal', 'homeroom_teacher'),
+  route(async (req, res) => {
+    const studentId = requireId(req.params.id, 'Siswa');
+    const student = await one(
+      `SELECT students.id, students.student_code, students.name, students.class_id,
+              students.nisn, students.birth_place, TO_CHAR(students.birth_date, 'YYYY-MM-DD') AS birth_date,
+              students.gender, students.religion, students.previous_education, students.address,
+              students.father_name, students.mother_name, students.father_occupation,
+              students.mother_occupation, students.parent_street, students.parent_village,
+              students.parent_district, students.parent_city, students.parent_province,
+              students.guardian_name, students.guardian_occupation, students.guardian_address,
+              students.photo_data,
+              classes.name AS class_name, classes.grade, classes.phase
+       FROM students JOIN classes ON classes.id = students.class_id WHERE students.id = ?`,
+      studentId
+    );
+    if (!student) throw new Error('Siswa tidak ditemukan.');
+    await assertHomeroomClassAccess(req.user!, Number(student.class_id));
+    res.json({ student });
+  })
+);
+
+app.put(
+  '/api/students/:id/biodata',
+  requireAuth,
+  requireRole('principal', 'homeroom_teacher'),
+  route(async (req, res) => {
+    const studentId = requireId(req.params.id, 'Siswa');
+    const current = await one<{ class_id: number; photo_data: string | null }>(
+      'SELECT class_id, photo_data FROM students WHERE id = ?',
+      studentId
+    );
+    if (!current) throw new Error('Siswa tidak ditemukan.');
+    await assertHomeroomClassAccess(req.user!, current.class_id);
+    const photoData = validateLogoData(req.body.photoData);
+    const clearPhoto = req.body.clearPhoto === true || req.body.clearPhoto === 'true';
+    await execute(
+      `UPDATE students SET
+         nisn = ?, birth_place = ?, birth_date = ?, gender = ?, religion = ?,
+         previous_education = ?, address = ?, father_name = ?, mother_name = ?,
+         father_occupation = ?, mother_occupation = ?, parent_street = ?, parent_village = ?,
+         parent_district = ?, parent_city = ?, parent_province = ?, guardian_name = ?,
+         guardian_occupation = ?, guardian_address = ?, photo_data = ?
+       WHERE id = ?`,
+      optionalText(req.body.nisn, 'NISN', 30),
+      optionalText(req.body.birthPlace, 'Tempat lahir', 150),
+      optionalDate(req.body.birthDate, 'Tanggal lahir'),
+      optionalText(req.body.gender, 'Jenis kelamin', 30),
+      optionalText(req.body.religion, 'Agama', 100),
+      optionalText(req.body.previousEducation, 'Pendidikan sebelumnya', 200),
+      optionalText(req.body.address, 'Alamat murid'),
+      optionalText(req.body.fatherName, 'Nama ayah', 200),
+      optionalText(req.body.motherName, 'Nama ibu', 200),
+      optionalText(req.body.fatherOccupation, 'Pekerjaan ayah', 150),
+      optionalText(req.body.motherOccupation, 'Pekerjaan ibu', 150),
+      optionalText(req.body.parentStreet, 'Jalan orang tua'),
+      optionalText(req.body.parentVillage, 'Desa/kelurahan orang tua', 150),
+      optionalText(req.body.parentDistrict, 'Kecamatan orang tua', 150),
+      optionalText(req.body.parentCity, 'Kabupaten/kota orang tua', 150),
+      optionalText(req.body.parentProvince, 'Provinsi orang tua', 150),
+      optionalText(req.body.guardianName, 'Nama wali', 200),
+      optionalText(req.body.guardianOccupation, 'Pekerjaan wali', 150),
+      optionalText(req.body.guardianAddress, 'Alamat wali'),
+      photoData ?? (clearPhoto ? null : current.photo_data),
+      studentId
+    );
+    await audit(req.user!.id, 'update_student_biodata', 'student', studentId);
+    res.json({ ok: true });
   })
 );
 
@@ -1618,11 +1738,11 @@ app.post(
     const studentId = Number(req.body.studentId);
     const termId = Number(req.body.termId);
     const sectionKey = req.body.sectionKey as string;
-    if (!['kokurikuler', 'profil', 'ekstrakurikuler'].includes(sectionKey)) {
+    if (!['kokurikuler', 'profil', 'ekstrakurikuler', 'catatan_wali_kelas'].includes(sectionKey)) {
       throw new Error('Bagian rapor tidak valid.');
     }
     const content =
-      req.body.content === '' ? '' : requireText(req.body.content, 'Isi bagian rapor', 2000);
+      req.body.content === '' ? '' : requireText(req.body.content, 'Isi bagian rapor', 4000);
     if (
       !(await one('SELECT id FROM students WHERE id = ?', studentId)) ||
       !(await one('SELECT id FROM academic_terms WHERE id = ?', termId))
@@ -1971,17 +2091,75 @@ app.post(
 );
 
 app.get(
+  '/api/print/student/:id',
+  requireAuth,
+  requireRole('principal', 'homeroom_teacher'),
+  route(async (req, res) => {
+    const studentId = requireId(req.params.id, 'Siswa');
+    const student = await one(
+      `SELECT students.id, students.student_code, students.name, students.class_id,
+              students.nisn, students.birth_place, TO_CHAR(students.birth_date, 'YYYY-MM-DD') AS birth_date,
+              students.gender, students.religion, students.previous_education, students.address,
+              students.father_name, students.mother_name, students.father_occupation,
+              students.mother_occupation, students.parent_street, students.parent_village,
+              students.parent_district, students.parent_city, students.parent_province,
+              students.guardian_name, students.guardian_occupation, students.guardian_address,
+              students.photo_data,
+              classes.name AS class_name, classes.grade, classes.phase
+       FROM students JOIN classes ON classes.id = students.class_id WHERE students.id = ?`,
+      studentId
+    );
+    if (!student) throw new Error('Siswa tidak ditemukan.');
+    await assertHomeroomClassAccess(req.user!, Number(student.class_id));
+    const homeroomTeacher = await one<{ name: string }>(
+      `SELECT users.name FROM homeroom_class_assignments
+       JOIN users ON users.id = homeroom_class_assignments.user_id
+       WHERE homeroom_class_assignments.class_id = ? ORDER BY users.name LIMIT 1`,
+      student.class_id
+    );
+    const settings = await one(
+      `SELECT name, logo_url, city, npsn, address, postal_code, village, district,
+              regency, province, website, email
+       FROM school_settings WHERE id = 1`
+    );
+    res.json({ student, settings, homeroomTeacher: homeroomTeacher?.name ?? '' });
+  })
+);
+
+app.get(
   '/api/report/:studentId',
   requireAuth,
   route(async (req, res) => {
-    const termId = Number(req.query.termId);
-    const report = await reportData(Number(req.params.studentId), termId);
+    const studentId = requireId(req.params.studentId, 'Siswa');
+    const termId = requireId(req.query.termId, 'Periode');
+    const report = await reportData(studentId, termId);
     if (report.state !== 'finalized') {
       fail(res, 409, 'Rapor hanya dapat dicetak setelah disetujui dan difinalisasi.');
       return;
     }
-    const settings = await one('SELECT name, logo_url, city, principal_name FROM school_settings WHERE id = 1');
-    res.json({ ...report, settings });
+    await assertStudentClassAccess(req.user!, report.student.class_id);
+    const studentProfile = await one(
+      `SELECT students.nisn, students.birth_place, TO_CHAR(students.birth_date, 'YYYY-MM-DD') AS birth_date,
+              students.gender, students.religion, students.previous_education, students.address
+       FROM students WHERE students.id = ?`,
+      studentId
+    );
+    const homeroomTeacher = await one<{ name: string }>(
+      `SELECT users.name FROM homeroom_class_assignments
+       JOIN users ON users.id = homeroom_class_assignments.user_id
+       WHERE homeroom_class_assignments.class_id = ? ORDER BY users.name LIMIT 1`,
+      report.student.class_id
+    );
+    const settings = await one(
+      `SELECT name, logo_url, city, npsn, address, postal_code, village, district,
+              regency, province, website, email FROM school_settings WHERE id = 1`
+    );
+    res.json({
+      ...report,
+      student: { ...report.student, ...studentProfile },
+      homeroomTeacher: homeroomTeacher?.name ?? '',
+      settings
+    });
   })
 );
 
