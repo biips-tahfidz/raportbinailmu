@@ -134,6 +134,10 @@ test('Supabase schema migrations are repeatable, private from API roles, and pre
     new URL('../db/migrations/004_printable_report_student_biodata.sql', import.meta.url),
     'utf8'
   );
+  const workflowMigration = await readFile(
+    new URL('../db/migrations/005_homeroom_workflow_and_extracurricular_grades.sql', import.meta.url),
+    'utf8'
+  );
   const database = new PGlite();
   try {
     await database.exec('CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;');
@@ -157,13 +161,20 @@ test('Supabase schema migrations are repeatable, private from API roles, and pre
     await database.exec(attendanceMigration);
     await database.exec(printMigration);
     await database.exec(printMigration);
+    await database.exec(workflowMigration);
+    await database.exec(workflowMigration);
     await database.exec(
       `INSERT INTO students (student_code, name, class_id, nisn, birth_place)
        VALUES ('NIS-1', 'Murid', 1, 'NISN-1', 'Kota');
        INSERT INTO academic_terms (academic_year, semester, starts_on, ends_on)
        VALUES ('2026/2027', 1, '2026-07-01', '2026-12-31');
-       INSERT INTO report_sections (student_id, term_id, section_key, content)
-       VALUES (1, 1, 'catatan_wali_kelas', 'Catatan untuk dicetak')`
+       INSERT INTO report_sections (student_id, term_id, section_key, content, updated_by)
+       VALUES (1, 1, 'catatan_wali_kelas', 'Catatan untuk dicetak',
+         (SELECT id FROM users WHERE username = 'homeroom'));
+       INSERT INTO extracurricular_assessments
+         (student_id, term_id, activity, predicate, description, updated_by)
+       VALUES (1, 1, 'Pramuka', 'baik', 'Aktif mengikuti kegiatan',
+         (SELECT id FROM users WHERE username = 'homeroom'))`
     );
 
     const settings = await database.query<{ count: number }>(
@@ -206,6 +217,16 @@ test('Supabase schema migrations are repeatable, private from API roles, and pre
     const homeroomNotes = await database.query<{ content: string }>(
       `SELECT content FROM report_sections WHERE section_key = 'catatan_wali_kelas'`
     );
+    const extracurricular = await database.query<{ predicate: string }>(
+      `SELECT predicate FROM extracurricular_assessments WHERE activity = 'Pramuka'`
+    );
+    const extracurricularAccess = await database.query<{ anon_select: boolean }>(
+      `SELECT has_table_privilege('anon', 'public.extracurricular_assessments', 'SELECT') AS anon_select`
+    );
+    const extracurricularRls = await database.query<{ relrowsecurity: boolean }>(
+      `SELECT relrowsecurity FROM pg_class
+       WHERE oid = 'public.extracurricular_assessments'::regclass`
+    );
 
     assert.equal(settings.rows[0]?.count, 1);
     assert.equal(students.rows[0]?.count, 1);
@@ -217,10 +238,21 @@ test('Supabase schema migrations are repeatable, private from API roles, and pre
     assert.equal(attendanceRls.rows[0]?.relrowsecurity, true);
     assert.deepEqual(printFields.rows[0], { count: 6 });
     assert.deepEqual(homeroomNotes.rows, [{ content: 'Catatan untuk dicetak' }]);
+    assert.deepEqual(extracurricular.rows, [{ predicate: 'baik' }]);
+    assert.deepEqual(extracurricularAccess.rows[0], { anon_select: false });
+    assert.equal(extracurricularRls.rows[0]?.relrowsecurity, true);
     await assert.rejects(
       database.query(
         `INSERT INTO public.users (name, username, password_hash, role)
          VALUES ('Test', 'invalid-role', 'hash', 'student')`
+      ),
+      { code: '23514' }
+    );
+    await assert.rejects(
+      database.query(
+        `INSERT INTO public.extracurricular_assessments
+           (student_id, term_id, activity, predicate)
+         VALUES (1, 1, 'Melukis', 'invalid')`
       ),
       { code: '23514' }
     );

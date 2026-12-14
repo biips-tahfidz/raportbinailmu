@@ -90,6 +90,45 @@ interface ReportRow {
   attendance: Record<string, number>;
   sections: Record<string, string>;
 }
+interface HomeroomNoteRow extends Row {
+  student_id: number;
+  student_code: string;
+  student_name: string;
+  class_id: number;
+  class_name: string;
+  content: string | null;
+  status: string | null;
+}
+interface ExtracurricularRow extends Row {
+  student_id: number;
+  student_name: string;
+  student_code: string;
+  class_id: number;
+  activity: string;
+  predicate: 'sangat_baik' | 'baik' | 'cukup' | 'kurang';
+  description: string;
+  report_status: string | null;
+}
+interface DashboardProgress {
+  teacherProgress: {
+    class_id: number;
+    class_name: string;
+    subject_id: number;
+    subject_name: string;
+    teacher_names: string;
+    student_count: number;
+    assessed_student_count: number;
+    narrative_student_count: number;
+    reviewed_narrative_count: number;
+  }[];
+  homeroomProgress: {
+    class_id: number;
+    class_name: string;
+    homeroom_teacher_names: string | null;
+    student_count: number;
+    note_count: number;
+  }[];
+}
 
 const appRoot = document.querySelector<HTMLDivElement>('#app')!;
 const toast = document.querySelector<HTMLDivElement>('#toast')!;
@@ -105,6 +144,13 @@ let activeTermId = '';
 let attendanceClassId = '';
 let studentBiodata: StudentBiodata | null = null;
 let reportRows: ReportRow[] = [];
+let dashboardProgress: DashboardProgress | null = null;
+let homeroomNotes: HomeroomNoteRow[] = [];
+let extracurricularRows: ExtracurricularRow[] = [];
+let homeroomClassId = '';
+let editingHomeroomNoteId: number | null = null;
+let editingExtracurricularId: number | null = null;
+let bulkNotesOpen = false;
 let toastTimer = 0;
 let editing: { type: string; id: number } | null = null;
 
@@ -180,8 +226,8 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
   return body as T;
 }
 
-function post(url: string, body: Record<string, unknown>): Promise<{ ok: boolean }> {
-  return request(url, {
+function post<T = { ok: boolean }>(url: string, body: Record<string, unknown>): Promise<T> {
+  return request<T>(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body)
@@ -246,6 +292,36 @@ async function refresh(): Promise<void> {
   if (!attendanceClasses.some((room) => String(room.id) === attendanceClassId)) {
     attendanceClassId = String(attendanceClasses[0]?.id ?? '');
   }
+  const assignedHomeroomClasses = data.classes.filter((room) =>
+    data!.homeroomClasses.includes(Number(room.id))
+  );
+  if (!assignedHomeroomClasses.some((room) => String(room.id) === homeroomClassId)) {
+    homeroomClassId = String(assignedHomeroomClasses[0]?.id ?? '');
+  }
+  if (screen === 'dashboard' && activeTermId &&
+      (hasRole('principal') || hasRole('homeroom_teacher'))) {
+    dashboardProgress = await request<DashboardProgress>(
+      `/api/dashboard/progress?termId=${encodeURIComponent(activeTermId)}`
+    );
+  } else {
+    dashboardProgress = null;
+  }
+  if (screen === 'homeroom-notes' && activeTermId && homeroomClassId) {
+    const result = await request<{ notes: HomeroomNoteRow[] }>(
+      `/api/homeroom/notes?termId=${encodeURIComponent(activeTermId)}&classId=${encodeURIComponent(homeroomClassId)}`
+    );
+    homeroomNotes = result.notes;
+  } else {
+    homeroomNotes = [];
+  }
+  if (screen === 'extracurricular' && activeTermId && homeroomClassId) {
+    const result = await request<{ assessments: ExtracurricularRow[] }>(
+      `/api/extracurricular-assessments?termId=${encodeURIComponent(activeTermId)}&classId=${encodeURIComponent(homeroomClassId)}`
+    );
+    extracurricularRows = result.assessments;
+  } else {
+    extracurricularRows = [];
+  }
   if (screen === 'reports' && activeTermId) {
     const result = await request<{ reports: ReportRow[] }>(`/api/reports?termId=${encodeURIComponent(activeTermId)}`);
     reportRows = result.reports;
@@ -270,21 +346,33 @@ const navItems: [string, string][] = [
   ['subjects', 'Mata pelajaran & TP'],
   ['assessment', 'Asesmen & narasi'],
   ['attendance', 'Impor kehadiran'],
+  ['homeroom-notes', 'Catatan wali kelas'],
+  ['extracurricular', 'Nilai ekstrakurikuler'],
   ['reports', 'Rapor & leger'],
   ['settings', 'Pengaturan']
 ];
 
+function visibleNavItems(): [string, string][] {
+  return navItems.filter(([key]) => {
+    if (key === 'assessment') return hasRole('subject_teacher') || hasRole('principal');
+    if (key === 'attendance') return hasRole('homeroom_teacher') || hasRole('principal');
+    if (key === 'homeroom-notes' || key === 'extracurricular') return hasRole('homeroom_teacher');
+    return true;
+  });
+}
+
 function renderApp(): void {
   if (!data) return;
+  const visibleItems = visibleNavItems();
   const title = screen === 'student-biodata'
     ? 'Biodata murid'
-    : navItems.find(([key]) => key === screen)?.[1] ?? 'Ringkasan';
+    : visibleItems.find(([key]) => key === screen)?.[1] ?? 'Ringkasan';
   appRoot.innerHTML = `
     <div class="app-shell">
       <aside class="sidebar">
         <div class="brand">${data.settings.logo_url ? `<img class="brand-logo" src="${esc(data.settings.logo_url)}" alt="Logo sekolah" />` : '<div class="brand-mark">BI</div>'}<strong>${esc(data.settings.name || 'Rapor Bina Ilmu')}</strong><small>SD · Kurikulum Merdeka</small></div>
         <nav class="nav" aria-label="Navigasi utama">
-          ${navItems.map(([key, label]) => `<button type="button" class="${key === screen ? 'active' : ''}" data-screen="${key}">${label}</button>`).join('')}
+          ${visibleItems.map(([key, label]) => `<button type="button" class="${key === screen ? 'active' : ''}" data-screen="${key}">${label}</button>`).join('')}
         </nav>
         <div class="sidebar-bottom">Data lokal di perangkat ini.<br />Belum ada fitur keasramaan.</div>
       </aside>
@@ -296,7 +384,7 @@ function renderApp(): void {
         <section class="content" id="content">${renderScreen()}</section>
       </main>
     </div>`;
-  appRoot.querySelectorAll<HTMLFormElement>('form[data-action="assessment"], form[data-action="narrative"]').forEach(syncLinkedChoices);
+  appRoot.querySelectorAll<HTMLFormElement>('form[data-action="assessment"]').forEach(syncLinkedChoices);
 }
 
 function pageHead(eyebrow: string, title: string, description: string, right = ''): string {
@@ -318,6 +406,8 @@ function renderScreen(): string {
   if (screen === 'subjects') return renderSubjects();
   if (screen === 'assessment') return renderAssessments();
   if (screen === 'attendance') return renderAttendance();
+  if (screen === 'homeroom-notes') return renderHomeroomNotes();
+  if (screen === 'extracurricular') return renderExtracurricularGrades();
   if (screen === 'reports') return renderReports();
   if (screen === 'settings') return renderSettings();
   return renderDashboard();
@@ -326,6 +416,14 @@ function renderScreen(): string {
 function renderDashboard(): string {
   if (!data) return '';
   const currentTerm = selectedTerm();
+  const progress = dashboardProgress;
+  const progressMeter = (completed: number, total: number, label: string): string => {
+    const percent = total ? Math.round((completed / total) * 100) : 0;
+    const summary = total
+      ? `${completed} / ${total} siswa · ${percent}%`
+      : 'Belum ada data siswa';
+    return `<div class="progress-meter"><progress max="100" value="${percent}" aria-label="${esc(label)}"></progress><span>${summary}</span></div>`;
+  };
   return `
     ${pageHead('Semester berjalan', 'Ringkasan sekolah', 'Data awal hanya contoh sintetis. Atur bobot dan lengkapi data sebelum meninjau rapor.', termSelect())}
     <div class="grid cards">
@@ -356,7 +454,27 @@ function renderDashboard(): string {
           ${data.attendanceImports.length ? `<div class="list">${data.attendanceImports.map((item) => `<div class="list-row"><div>${esc(item.rows_added)} baris baru<small>${esc(item.imported_at)}</small></div><span class="badge">${esc(item.rows_unchanged)} tidak berubah</span></div>`).join('')}</div>` : empty('Belum ada impor.')}
         </article>
       </div>
-    </div>`;
+    </div>
+    ${progress && (hasRole('homeroom_teacher') || hasRole('principal')) ? `
+      <article class="card dashboard-progress">
+        <h3 class="section-title">Progres input nilai guru mata pelajaran</h3>
+        <p class="hint">${hasRole('principal') ? 'Pemantauan seluruh kelas dan guru mapel.' : 'Pemantauan guru mapel pada rombel yang menjadi tanggung jawab Anda.'}</p>
+        ${progress.teacherProgress.length ? `<div class="table-wrap"><table><thead><tr><th>Rombel</th><th>Mata pelajaran</th><th>Guru</th><th>Nilai asesmen</th><th>Narasi</th><th>Narasi ditinjau</th></tr></thead><tbody>
+          ${progress.teacherProgress.map((row) => `<tr>
+            <td>${esc(row.class_name)}</td><td>${esc(row.subject_name)}</td><td>${esc(row.teacher_names)}</td>
+            <td>${progressMeter(row.assessed_student_count, row.student_count, 'asesmen')}</td>
+            <td>${progressMeter(row.narrative_student_count, row.student_count, 'narasi')}</td>
+            <td>${progressMeter(row.reviewed_narrative_count, row.narrative_student_count, 'narasi ditinjau')}</td>
+          </tr>`).join('')}
+        </tbody></table></div>` : empty('Belum ada penugasan guru mapel untuk kelas Anda.')}
+      </article>
+      <article class="card dashboard-progress">
+        <div class="section-heading"><div><h3 class="section-title">Progres catatan wali kelas</h3><p class="hint">${hasRole('principal') ? 'Pemantauan catatan wali kelas pada seluruh rombel.' : 'Progres catatan untuk rombel yang Anda ampu.'}</p></div>${hasRole('homeroom_teacher') ? '<button class="button secondary small" data-screen="homeroom-notes">Buka catatan</button>' : ''}</div>
+        ${progress.homeroomProgress.length ? `<div class="table-wrap"><table><thead><tr><th>Rombel</th><th>Wali kelas</th><th>Catatan terisi</th></tr></thead><tbody>
+          ${progress.homeroomProgress.map((row) => `<tr><td>${esc(row.class_name)}</td><td>${esc(row.homeroom_teacher_names || 'Belum ditugaskan')}</td><td>${progressMeter(row.note_count, row.student_count, 'catatan wali kelas')}</td></tr>`).join('')}
+        </tbody></table></div>` : empty('Belum ada rombel wali kelas.')}
+      </article>` : ''}
+    `;
 }
 
 function renderStudents(): string {
@@ -469,35 +587,29 @@ function renderAssessments(): string {
   const teacher = hasRole('subject_teacher');
   const restrictToAssignments = hasRole('subject_teacher') && !hasRole('principal');
   const assignedClassIds = new Set(data.teacherAssignments.map((assignment) => assignment.classId));
-  const assignedSubjectIds = new Set(data.teacherAssignments.map((assignment) => assignment.subjectId));
   const students = data.students.filter((student) =>
     !restrictToAssignments || assignedClassIds.has(Number(student.class_id))
-  );
-  const subjects = data.subjects.filter((subject) =>
-    !restrictToAssignments || assignedSubjectIds.has(Number(subject.id))
   );
   const termOptions = data.terms;
   const objectiveOptions = data.objectives;
   return `
-    ${pageHead('Guru mata pelajaran', 'Asesmen dan narasi', 'Catat asesmen formatif/sumatif pada TP dan tinjau narasi sebelum rapor wali kelas.', termSelect())}
-    ${teacher ? `<div class="grid two">
-      <article class="card"><h3 class="section-title">Catat asesmen</h3><form class="stack" data-action="assessment"><div class="form-grid">
+    ${pageHead('Guru mata pelajaran', 'Asesmen dan narasi', 'Catat nilai dan narasi capaian dalam satu alur, lalu tinjau narasi sebelum rapor wali kelas.', termSelect())}
+    ${teacher ? `<article class="card"><h3 class="section-title">Catatan asesmen & capaian</h3><form class="stack" data-action="assessment"><div class="form-grid">
         <div class="field"><label>Siswa</label><select name="studentId" required>${students.map((student) => `<option value="${esc(student.id)}" data-grade="${esc(student.grade)}" data-phase="${esc(student.phase)}" data-class-id="${esc(student.class_id)}">${esc(student.name)} · ${esc(student.class_name)}</option>`).join('')}</select></div>
         <div class="field"><label>Periode</label><select name="termId" required>${termOptions.map((term) => `<option value="${esc(term.id)}" ${String(term.id) === activeTermId ? 'selected' : ''}>${esc(term.academic_year)} · S${esc(term.semester)}</option>`).join('')}</select></div>
         <div class="field full"><label>Tujuan pembelajaran</label><select name="objectiveId" required>${objectiveOptions.map((objective) => `<option value="${esc(objective.id)}" data-grade="${esc(objective.grade)}" data-phase="${esc(objective.phase)}" data-subject-id="${esc(objective.subject_id)}">${esc(objective.subject_name)} · ${esc(objective.code || 'TP')} · K${esc(objective.grade)}</option>`).join('')}</select></div>
-        <div class="field"><label>Jenis</label><select name="kind"><option value="formative">Formatif</option><option value="summative">Sumatif</option></select></div>
-        <div class="field"><label>Nama asesmen</label><input name="title" required /></div>
-        <div class="field"><label>Nilai</label><input name="score" type="number" min="0" step="0.1" required /></div>
-        <div class="field"><label>Nilai maksimal</label><input name="maxScore" type="number" min="0.1" step="0.1" value="100" required /></div>
-        <div class="field full"><label>Tanggal</label><input name="assessedOn" type="date" value="${new Date().toISOString().slice(0, 10)}" required /></div>
-      </div><button class="button primary" type="submit" ${students.length && objectiveOptions.length && termOptions.length ? '' : 'disabled'}>Simpan asesmen</button></form></article>
-      <article class="card"><h3 class="section-title">Narasi capaian</h3><form class="stack" data-action="narrative"><div class="form-grid">
-        <div class="field"><label>Siswa</label><select name="studentId" required>${students.map((student) => `<option value="${esc(student.id)}" data-grade="${esc(student.grade)}" data-phase="${esc(student.phase)}" data-class-id="${esc(student.class_id)}">${esc(student.name)} · ${esc(student.class_name)}</option>`).join('')}</select></div>
-        <div class="field"><label>Periode</label><select name="termId" required>${termOptions.map((term) => `<option value="${esc(term.id)}" ${String(term.id) === activeTermId ? 'selected' : ''}>${esc(term.academic_year)} · S${esc(term.semester)}</option>`).join('')}</select></div>
-        <div class="field full"><label>Mata pelajaran</label><select name="subjectId" required>${subjects.map((subject) => `<option value="${esc(subject.id)}" data-grade="${esc(subject.grade)}" data-phase="${esc(subject.phase)}">${esc(subject.name)} · K${esc(subject.grade)}</option>`).join('')}</select></div>
-        <div class="field full"><label>Narasi</label><textarea name="content" maxlength="2000" required placeholder="Jelaskan kekuatan dan hal yang dapat ditingkatkan secara spesifik."></textarea></div>
-      </div><p class="hint">Menyimpan ulang narasi akan menghapus tanda tinjauan agar diperiksa kembali.</p><button class="button primary" type="submit" ${students.length && subjects.length && termOptions.length ? '' : 'disabled'}>Simpan narasi</button></form></article>
-    </div>` : `<div class="callout warning">Pencatatan asesmen dan peninjauan narasi hanya tersedia bagi akun guru mata pelajaran.</div>`}
+        <div class="field full"><label class="check-option"><input name="includeAssessment" type="checkbox" value="true" checked data-toggle-assessment /><span>Catat nilai asesmen juga</span></label></div>
+        <fieldset class="assessment-fields" data-assessment-fields><legend>Data asesmen</legend><div class="form-grid">
+          <div class="field"><label>Jenis</label><select name="kind" required><option value="formative">Formatif</option><option value="summative">Sumatif</option></select></div>
+          <div class="field"><label>Nama asesmen</label><input name="title" required /></div>
+          <div class="field"><label>Nilai</label><input name="score" type="number" min="0" step="0.1" required /></div>
+          <div class="field"><label>Nilai maksimal</label><input name="maxScore" type="number" min="0.1" step="0.1" value="100" required /></div>
+          <div class="field full"><label>Tanggal</label><input name="assessedOn" type="date" value="${new Date().toISOString().slice(0, 10)}" required /></div>
+        </div></fieldset>
+        <div class="field"><label>Narasi capaian (opsional)</label><textarea name="narrative" maxlength="2000" rows="4" placeholder="Jelaskan kekuatan dan hal yang dapat ditingkatkan secara spesifik."></textarea></div>
+      </div>
+      <p class="hint">Matikan centang nilai asesmen untuk menyimpan narasi saja. Menyimpan ulang narasi akan menghapus tanda tinjauan agar diperiksa kembali.</p>
+      <button class="button primary" type="submit" data-assessment-submit ${students.length && objectiveOptions.length && termOptions.length ? '' : 'disabled'}>Simpan asesmen & narasi</button></form></article>` : `<div class="callout warning">Pencatatan asesmen dan peninjauan narasi hanya tersedia bagi akun guru mata pelajaran.</div>`}
     ${teacher && data.narratives.length ? `<article class="card" style="margin-top:18px"><h3 class="section-title">Narasi untuk ditinjau</h3><div class="table-wrap"><table><thead><tr><th>Siswa</th><th>Mata pelajaran / periode</th><th>Narasi</th><th>Status</th></tr></thead><tbody>${data.narratives.map((narrative) => `<tr><td>${esc(narrative.student_name)}</td><td>${esc(narrative.subject_name)}<div class="hint">${esc(narrative.academic_year)} · S${esc(narrative.semester)}</div></td><td>${esc(narrative.content)}</td><td>${narrative.reviewed_at ? '<span class="badge good">Ditinjau</span>' : `<button class="button secondary small" data-review-narrative data-student="${esc(narrative.student_id)}" data-subject="${esc(narrative.subject_id)}" data-term="${esc(narrative.term_id)}">Tandai ditinjau</button>`}</td></tr>`).join('')}</tbody></table></div></article>` : ''}
     <article class="card" style="margin-top:18px"><h3 class="section-title">Alur kerja</h3><p class="hint">Gunakan siswa, kelas/fase, dan periode yang sesuai. Nilai dinormalisasi ke skala 100 per jenis asesmen, kemudian dihitung memakai bobot yang disimpan kepala sekolah untuk mata pelajaran dan periode tersebut. Nilai tidak otomatis diterbitkan.</p></article>`;
 }
@@ -585,11 +697,10 @@ function renderHomeroomReportForms(rows: ReportRow[]): string {
   const firstStudentId = homeroomStudents[0]?.id;
   const forms: [string, string, string, string][] = [
     ['kokurikuler', 'Kokurikuler', 'Tuliskan kegiatan/tema dan perkembangan murid yang akan dicetak.', 'Contoh: Ananda menunjukkan kolaborasi dan kreativitas dalam kegiatan ...'],
-    ['ekstrakurikuler', 'Ekstrakurikuler', 'Satu kegiatan per baris dengan format Nama kegiatan | Keterangan.', 'Pramuka | Ananda berpartisipasi aktif dan bekerja sama dengan kelompok.'],
-    ['catatan_wali_kelas', 'Catatan wali kelas', 'Catatan akan dicetak pada lembar rapor.', 'Tuliskan catatan wali kelas untuk murid.'],
+    ['ekstrakurikuler', 'Rincian kegiatan ekstrakurikuler', 'Satu kegiatan per baris dengan format Nama kegiatan | Keterangan.', 'Pramuka | Ananda berpartisipasi aktif dan bekerja sama dengan kelompok.'],
     ['profil', 'Perkembangan profil (opsional)', 'Bagian tambahan; isi bila sekolah menggunakannya.', '']
   ];
-  return `<article class="card" style="margin-top:18px"><h3 class="section-title">Isian rapor wali kelas</h3><p class="hint">Bagian ini hanya tersedia untuk wali kelas. Isi kokurikuler, ekstrakurikuler, dan catatan wali kelas sebelum rapor difinalkan.</p>
+  return `<article class="card" style="margin-top:18px"><h3 class="section-title">Isian rapor wali kelas</h3><p class="hint">Bagian ini hanya tersedia untuk wali kelas. Lengkapi kokurikuler dan rincian kegiatan sebelum rapor difinalkan; nilai dan predikat ekstrakurikuler tersedia di menu khusus.</p>
     ${forms.map(([key, title, description, placeholder]) => {
      const current = rows.find((row) => row.student.id === Number(firstStudentId))?.sections[key] ?? '';
      return `<form class="stack report-section-form" data-action="section">
@@ -601,6 +712,88 @@ function renderHomeroomReportForms(rows: ReportRow[]): string {
      </form>`;
     }).join('')}
   </article>`;
+}
+
+function renderHomeroomNotes(): string {
+  if (!data || !hasRole('homeroom_teacher')) {
+    return '<div class="callout warning">Menu catatan hanya dapat diakses oleh wali kelas.</div>';
+  }
+  const classes = data.classes.filter((room) =>
+    data!.homeroomClasses.includes(Number(room.id))
+  );
+  const currentClass = classes.find((room) => String(room.id) === homeroomClassId);
+  return `
+    ${pageHead('Khusus wali kelas', 'Catatan wali kelas', 'Rekap dan lengkapi catatan tiap murid sebelum rapor ditinjau.', `<div class="split">${termSelect()}<select class="top-select" id="homeroom-class-select" aria-label="Rombel wali kelas">${classes.map((room) => `<option value="${esc(room.id)}" ${String(room.id) === homeroomClassId ? 'selected' : ''}>${esc(room.name)} · Kelas ${esc(room.grade)}</option>`).join('')}</select></div>`)}
+    <article class="card">
+      <div class="section-heading">
+        <div><h3 class="section-title">Rekapitulasi Catatan Wali Kelas</h3><p class="hint">${esc(currentClass?.name || 'Belum ada rombel yang ditugaskan')}</p></div>
+        <button class="button secondary small" type="button" data-toggle-bulk-note ${classes.length ? '' : 'disabled'}>${bulkNotesOpen ? 'Tutup isi sekaligus' : 'Isi sekaligus'}</button>
+      </div>
+      ${bulkNotesOpen ? `<form class="stack bulk-note-form" data-action="bulkHomeroomNotes">
+        <input type="hidden" name="classId" value="${esc(homeroomClassId)}" /><input type="hidden" name="termId" value="${esc(activeTermId)}" />
+        <div class="field"><label>Catatan untuk siswa yang belum memiliki catatan</label><textarea name="content" rows="3" maxlength="4000" required placeholder="Catatan yang sama akan diisi hanya untuk baris kosong. Catatan yang sudah ada tidak akan ditimpa."></textarea></div>
+        <div class="actions"><button class="button primary" type="submit">Isi catatan kosong</button><button class="button secondary" type="button" data-toggle-bulk-note>Batal</button></div>
+      </form>` : ''}
+      <div class="field note-search"><label for="homeroom-note-search">Cari nama murid</label><input id="homeroom-note-search" type="search" placeholder="Cari nama murid..." /></div>
+      ${homeroomNotes.length ? `<div class="table-wrap"><table><thead><tr><th>No</th><th>Nama</th><th>Catatan</th><th>Aksi</th></tr></thead><tbody>
+        ${homeroomNotes.map((row, index) => {
+          const canEdit = !row.status || row.status === 'draft';
+          const isEditing = editingHomeroomNoteId === Number(row.student_id);
+          return `<tr data-note-row data-search="${esc(`${row.student_name} ${row.student_code}`.toLocaleLowerCase('id-ID'))}">
+            <td>${index + 1}</td><td><strong>${esc(row.student_name)}</strong><div class="hint">${esc(row.student_code)}</div></td>
+            <td>${isEditing ? `<form class="stack note-edit-form" data-action="homeroomNote"><input type="hidden" name="studentId" value="${esc(row.student_id)}" /><input type="hidden" name="termId" value="${esc(activeTermId)}" /><textarea name="content" rows="3" maxlength="4000">${esc(row.content)}</textarea><div class="actions"><button class="button primary small" type="submit">Simpan</button><button class="button secondary small" type="button" data-cancel-note>Batal</button></div></form>` : row.content ? `<div class="note-content">${esc(row.content)}</div>` : '<span class="hint"><em>Belum ada catatan</em></span>'}</td>
+            <td>${!isEditing && canEdit ? `<button class="button secondary small" type="button" data-edit-note="${esc(row.student_id)}">Edit</button>` : !canEdit ? '<span class="badge">Rapor dikunci</span>' : ''}</td>
+          </tr>`;
+        }).join('')}
+      </tbody></table></div>` : empty(currentClass ? 'Belum ada siswa pada rombel ini.' : 'Pilih rombel wali kelas terlebih dahulu.')}
+      <p class="hint">Catatan pada rapor yang sudah ditinjau akan terkunci. Isi sekaligus hanya menambahkan catatan untuk siswa yang belum memiliki catatan dan rapornya masih draf.</p>
+    </article>`;
+}
+
+function renderExtracurricularGrades(): string {
+  if (!data || !hasRole('homeroom_teacher')) {
+    return '<div class="callout warning">Menu nilai ekstrakurikuler hanya dapat diakses oleh wali kelas.</div>';
+  }
+  const classes = data.classes.filter((room) =>
+    data!.homeroomClasses.includes(Number(room.id))
+  );
+  const students = data.students.filter((student) =>
+    Number(student.class_id) === Number(homeroomClassId)
+  );
+  const editingRow = extracurricularRows.find(
+    (row) => Number(row.id) === editingExtracurricularId
+  );
+  const labels: Record<ExtracurricularRow['predicate'], string> = {
+    sangat_baik: 'Sangat Baik',
+    baik: 'Baik',
+    cukup: 'Cukup',
+    kurang: 'Kurang'
+  };
+  return `
+    ${pageHead('Khusus wali kelas', 'Nilai ekstrakurikuler', 'Catat predikat dan keterangan kegiatan ekstrakurikuler setiap murid.', `<div class="split">${termSelect()}<select class="top-select" id="homeroom-class-select" aria-label="Rombel wali kelas">${classes.map((room) => `<option value="${esc(room.id)}" ${String(room.id) === homeroomClassId ? 'selected' : ''}>${esc(room.name)} · Kelas ${esc(room.grade)}</option>`).join('')}</select></div>`)}
+    <div class="grid two">
+      <article class="card"><h3 class="section-title">${editingRow ? 'Edit nilai ekstrakurikuler' : 'Input nilai ekstrakurikuler'}</h3>
+        <form class="stack" data-action="extracurricularAssessment">
+          ${editingRow ? `<input type="hidden" name="id" value="${esc(editingRow.id)}" />` : ''}
+          <input type="hidden" name="termId" value="${esc(activeTermId)}" />
+          <div class="form-grid">
+            <div class="field full"><label>Siswa</label><select name="studentId" required>${students.map((student) => `<option value="${esc(student.id)}" ${Number(editingRow?.student_id) === Number(student.id) ? 'selected' : ''}>${esc(student.name)} · ${esc(student.class_name)}</option>`).join('')}</select></div>
+            <div class="field full"><label>Kegiatan ekstrakurikuler</label><input name="activity" maxlength="120" value="${esc(editingRow?.activity)}" placeholder="Contoh: Pramuka" required /></div>
+            <div class="field full"><label>Predikat</label><select name="predicate" required>${(['sangat_baik', 'baik', 'cukup', 'kurang'] as const).map((predicate) => `<option value="${predicate}" ${editingRow?.predicate === predicate ? 'selected' : ''}>${labels[predicate]}</option>`).join('')}</select></div>
+            <div class="field full"><label>Keterangan (opsional)</label><textarea name="description" rows="3" maxlength="1000">${esc(editingRow?.description)}</textarea></div>
+          </div>
+          <div class="actions"><button class="button primary" type="submit" ${students.length ? '' : 'disabled'}>Simpan nilai</button>${editingRow ? '<button class="button secondary" type="button" data-cancel-extracurricular>Batal</button>' : ''}</div>
+        </form>
+      </article>
+      <article class="card"><h3 class="section-title">Nilai yang sudah dicatat</h3>
+        ${extracurricularRows.length ? `<div class="table-wrap"><table><thead><tr><th>Murid / kegiatan</th><th>Predikat</th><th>Keterangan</th><th>Aksi</th></tr></thead><tbody>
+          ${extracurricularRows.map((row) => {
+            const canEdit = !row.report_status || row.report_status === 'draft';
+            return `<tr><td><strong>${esc(row.student_name)}</strong><div class="hint">${esc(row.activity)}</div></td><td>${labels[row.predicate]}</td><td>${esc(row.description || '—')}</td><td>${canEdit ? `<div class="actions"><button class="button secondary small" type="button" data-edit-extracurricular="${esc(row.id)}">Edit</button><button class="button danger small" type="button" data-delete="extracurricular-assessment" data-id="${esc(row.id)}">Hapus</button></div>` : '<span class="badge">Rapor dikunci</span>'}</td></tr>`;
+          }).join('')}
+        </tbody></table></div>` : empty('Belum ada nilai ekstrakurikuler pada periode dan rombel ini.')}
+      </article>
+    </div>`;
 }
 
 function renderRoleChoices(selectedRoles: readonly Role[]): string {
@@ -715,6 +908,67 @@ async function handleSubmit(form: HTMLFormElement): Promise<void> {
     screen = 'dashboard';
     await refresh();
     showToast(`Selamat datang, ${result.user.name}.`);
+    return;
+  }
+  if (action === 'assessment') {
+    const includeAssessment = formData.has('includeAssessment');
+    await post('/api/assessments', {
+      studentId: Number(fields.studentId),
+      objectiveId: Number(fields.objectiveId),
+      termId: Number(fields.termId),
+      includeAssessment,
+      ...(includeAssessment ? {
+        kind: fields.kind,
+        title: fields.title,
+        score: fields.score,
+        maxScore: fields.maxScore,
+        assessedOn: fields.assessedOn
+      } : {}),
+      narrative: String(fields.narrative ?? '').trim()
+    });
+    activeTermId = String(fields.termId);
+    await refresh();
+    showToast(includeAssessment
+      ? 'Asesmen dan narasi berhasil disimpan.'
+      : 'Narasi capaian berhasil disimpan.');
+    return;
+  }
+  if (action === 'homeroomNote') {
+    await post('/api/homeroom/notes', {
+      studentId: Number(fields.studentId),
+      termId: Number(fields.termId),
+      content: String(fields.content ?? '')
+    });
+    editingHomeroomNoteId = null;
+    await refresh();
+    showToast('Catatan wali kelas berhasil disimpan.');
+    return;
+  }
+  if (action === 'bulkHomeroomNotes') {
+    const result = await post<{ savedCount: number }>('/api/homeroom/notes/bulk', {
+      classId: Number(fields.classId),
+      termId: Number(fields.termId),
+      content: String(fields.content ?? '')
+    });
+    bulkNotesOpen = false;
+    await refresh();
+    showToast(result.savedCount
+      ? `${result.savedCount} catatan kosong berhasil diisi.`
+      : 'Tidak ada catatan kosong yang dapat diisi.');
+    return;
+  }
+  if (action === 'extracurricularAssessment') {
+    await post('/api/extracurricular-assessments', {
+      ...(fields.id ? { id: Number(fields.id) } : {}),
+      studentId: Number(fields.studentId),
+      termId: Number(fields.termId),
+      activity: fields.activity,
+      predicate: fields.predicate,
+      description: fields.description
+    });
+    editingExtracurricularId = null;
+    await refresh();
+    showToast('Nilai ekstrakurikuler berhasil disimpan.');
     return;
   }
   if (action === 'attendance') {
@@ -846,7 +1100,8 @@ async function handleDelete(button: HTMLButtonElement): Promise<void> {
     objective: '/api/objectives',
     term: '/api/terms',
     user: '/api/users',
-    'score-rule': '/api/score-rules'
+    'score-rule': '/api/score-rules',
+    'extracurricular-assessment': '/api/extracurricular-assessments'
   };
   const endpoint = entity ? endpoints[entity] : undefined;
   const resourcePath =
@@ -861,6 +1116,9 @@ async function handleDelete(button: HTMLButtonElement): Promise<void> {
   await request(`${endpoint}/${resourcePath}`, {
     method: 'DELETE'
   });
+  if (entity === 'extracurricular-assessment' && Number(id) === editingExtracurricularId) {
+    editingExtracurricularId = null;
+  }
   if (editing && editing.type === entity && editing.id === Number(id)) editing = null;
   await refresh();
   showToast('Data berhasil dihapus.');
@@ -868,7 +1126,7 @@ async function handleDelete(button: HTMLButtonElement): Promise<void> {
 
 function syncLinkedChoices(form: HTMLFormElement): void {
   const student = form.querySelector<HTMLSelectElement>('select[name="studentId"]');
-  const linked = form.querySelector<HTMLSelectElement>('select[name="objectiveId"], select[name="subjectId"]');
+  const linked = form.querySelector<HTMLSelectElement>('select[name="objectiveId"]');
   const selected = student?.selectedOptions[0];
   if (!student || !linked || !selected) return;
   const classId = Number(selected.dataset.classId);
@@ -890,11 +1148,47 @@ function syncLinkedChoices(form: HTMLFormElement): void {
     const firstAvailable = [...linked.options].find((option) => !option.disabled);
     if (firstAvailable) firstAvailable.selected = true;
   }
+  const selectedSubjectId = Number(linked.selectedOptions[0]?.dataset.subjectId);
+  const termId = Number(form.querySelector<HTMLSelectElement>('select[name="termId"]')?.value);
+  const narrative = form.querySelector<HTMLTextAreaElement>('textarea[name="narrative"]');
+  const savedNarrative = data?.narratives.find((item) =>
+    Number(item.student_id) === Number(student.value) &&
+    Number(item.subject_id) === selectedSubjectId &&
+    Number(item.term_id) === termId
+  );
+  if (narrative) narrative.value = String(savedNarrative?.content ?? '');
 }
 
 appRoot.addEventListener('click', async (event) => {
   const target = event.target;
   if (!(target instanceof HTMLElement)) return;
+  if (target.closest('[data-toggle-bulk-note]')) {
+    bulkNotesOpen = !bulkNotesOpen;
+    renderApp();
+    return;
+  }
+  const editNoteButton = target.closest<HTMLButtonElement>('[data-edit-note]');
+  if (editNoteButton?.dataset.editNote) {
+    editingHomeroomNoteId = Number(editNoteButton.dataset.editNote);
+    renderApp();
+    return;
+  }
+  if (target.closest('[data-cancel-note]')) {
+    editingHomeroomNoteId = null;
+    renderApp();
+    return;
+  }
+  const editExtracurricularButton = target.closest<HTMLButtonElement>('[data-edit-extracurricular]');
+  if (editExtracurricularButton?.dataset.editExtracurricular) {
+    editingExtracurricularId = Number(editExtracurricularButton.dataset.editExtracurricular);
+    renderApp();
+    return;
+  }
+  if (target.closest('[data-cancel-extracurricular]')) {
+    editingExtracurricularId = null;
+    renderApp();
+    return;
+  }
   const allPresentButton = target.closest<HTMLButtonElement>('[data-all-present]');
   if (allPresentButton) {
     const form = allPresentButton.closest<HTMLFormElement>('form[data-action="manualAttendance"]');
@@ -988,6 +1282,21 @@ appRoot.addEventListener('click', async (event) => {
 
 appRoot.addEventListener('change', async (event) => {
   const target = event.target;
+  if (target instanceof HTMLInputElement && target.matches('[data-toggle-assessment]')) {
+    const form = target.closest<HTMLFormElement>('form[data-action="assessment"]');
+    const fields = form?.querySelector<HTMLFieldSetElement>('[data-assessment-fields]');
+    if (fields) fields.disabled = !target.checked;
+    const submit = form?.querySelector<HTMLButtonElement>('[data-assessment-submit]');
+    if (submit) submit.textContent = target.checked ? 'Simpan asesmen & narasi' : 'Simpan narasi saja';
+    return;
+  }
+  if (target instanceof HTMLSelectElement && target.id === 'homeroom-class-select') {
+    homeroomClassId = target.value;
+    editingHomeroomNoteId = null;
+    editingExtracurricularId = null;
+    await refresh();
+    return;
+  }
   if (target instanceof HTMLSelectElement && target.closest('form[data-action="manualAttendance"]')) {
     if (target.name === 'termId') activeTermId = target.value;
     if (target.name === 'classId') attendanceClassId = target.value;
@@ -996,6 +1305,8 @@ appRoot.addEventListener('change', async (event) => {
   }
   if (target instanceof HTMLSelectElement && target.id === 'term-select') {
     activeTermId = target.value;
+    editingHomeroomNoteId = null;
+    editingExtracurricularId = null;
     try {
       await refresh();
     } catch (error) {
@@ -1012,10 +1323,12 @@ appRoot.addEventListener('change', async (event) => {
     if (content) content.value = report?.sections[sectionKey] ?? '';
     return;
   }
-  if (target instanceof HTMLSelectElement && target.name === 'studentId') {
-    const form = target.closest<HTMLFormElement>('form[data-action="assessment"], form[data-action="narrative"]');
-    if (form) syncLinkedChoices(form);
-    return;
+  if (target instanceof HTMLSelectElement && ['studentId', 'termId', 'objectiveId'].includes(target.name)) {
+    const form = target.closest<HTMLFormElement>('form[data-action="assessment"]');
+    if (form) {
+      syncLinkedChoices(form);
+      return;
+    }
   }
   if (target instanceof HTMLSelectElement && target.closest('form[data-action="weights"]')) {
     const form = target.closest<HTMLFormElement>('form[data-action="weights"]')!;
@@ -1033,6 +1346,15 @@ appRoot.addEventListener('change', async (event) => {
       deleteButton.dataset.subjectId = String(subjectId);
     }
   }
+});
+
+appRoot.addEventListener('input', (event) => {
+  const target = event.target;
+  if (!(target instanceof HTMLInputElement) || target.id !== 'homeroom-note-search') return;
+  const query = target.value.trim().toLocaleLowerCase('id-ID');
+  appRoot.querySelectorAll<HTMLTableRowElement>('[data-note-row]').forEach((row) => {
+    row.hidden = !String(row.dataset.search ?? '').includes(query);
+  });
 });
 
 appRoot.addEventListener('submit', async (event) => {

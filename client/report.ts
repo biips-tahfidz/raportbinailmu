@@ -49,6 +49,11 @@ interface ReportResponse {
   term: { academic_year: string; semester: number };
   subjects: { name: string; score: number | null; narrative: string | null }[];
   sections: Record<string, string>;
+  extracurricularAssessments: {
+    activity: string;
+    predicate: 'sangat_baik' | 'baik' | 'cukup' | 'kurang';
+    description: string;
+  }[];
   attendance: Record<string, number>;
   settings: SchoolSettings;
   homeroomTeacher: string;
@@ -191,6 +196,12 @@ function renderReport(result: ReportResponse): string {
       const [name, ...description] = line.split('|');
       return `<tr><td>${index + 1}</td><td>${display(name)}</td><td>${display(description.join('|'))}</td></tr>`;
     });
+  const predicateLabels: Record<ReportResponse['extracurricularAssessments'][number]['predicate'], string> = {
+    sangat_baik: 'Sangat Baik',
+    baik: 'Baik',
+    cukup: 'Cukup',
+    kurang: 'Kurang'
+  };
   const attendanceLabels: [string, string][] = [
     ['S', 'Sakit'],
     ['I', 'Izin'],
@@ -213,6 +224,7 @@ function renderReport(result: ReportResponse): string {
       ${section('kokurikuler', 'Kokurikuler')}
       ${result.sections.profil ? section('profil', 'Perkembangan Profil') : ''}
       ${extracurricular.length ? `<table class="report-table extracurricular-table"><thead><tr><th>No</th><th>Ekstrakurikuler</th><th>Keterangan</th></tr></thead><tbody>${extracurricular.join('')}</tbody></table>` : ''}
+      ${result.extracurricularAssessments.length ? `<h2 class="report-subtitle">Nilai Ekstrakurikuler</h2><table class="report-table extracurricular-table"><thead><tr><th>No</th><th>Kegiatan</th><th>Predikat</th><th>Keterangan</th></tr></thead><tbody>${result.extracurricularAssessments.map((entry, index) => `<tr><td>${index + 1}</td><td>${esc(entry.activity)}</td><td>${predicateLabels[entry.predicate]}</td><td>${display(entry.description)}</td></tr>`).join('')}</tbody></table>` : ''}
       <div class="report-lower-grid">
         <section class="report-box"><h2>Ketidakhadiran</h2><table class="attendance-table">${attendanceLabels.map(([key, label]) => `<tr><td>${label}</td><td>${result.attendance[key] ?? 0} Hari</td></tr>`).join('')}</table></section>
         <section class="report-box"><h2>Catatan Wali Kelas</h2><div class="report-section note-area">${esc(result.sections.catatan_wali_kelas || '—')}</div></section>

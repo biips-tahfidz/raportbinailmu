@@ -236,6 +236,20 @@ async function assertHomeroomClassAccess(user: User, classId: number): Promise<v
   throw new Error('Anda tidak ditugaskan sebagai wali kelas pada rombel ini.');
 }
 
+async function assertAssignedHomeroomClassAccess(user: User, classId: number): Promise<void> {
+  if (
+    hasRole(user.roles, 'homeroom_teacher') &&
+    (await one(
+      'SELECT 1 FROM homeroom_class_assignments WHERE user_id = ? AND class_id = ?',
+      user.id,
+      classId
+    ))
+  ) {
+    return;
+  }
+  throw new Error('Anda tidak ditugaskan sebagai wali kelas pada rombel ini.');
+}
+
 async function assertTeachingAssignment(
   user: User,
   classId: number,
@@ -347,11 +361,21 @@ interface ReportSubject {
   narrativeReviewed: boolean;
 }
 
-async function reportData(studentId: number, termId: number): Promise<{
+async function reportData(
+  studentId: number,
+  termId: number,
+  includeExtracurricular = false
+): Promise<{
   student: StudentRow;
   term: { id: number; academic_year: string; semester: number; starts_on: string; ends_on: string };
   subjects: ReportSubject[];
   sections: Record<string, string>;
+  extracurricularAssessments: {
+    id: number;
+    activity: string;
+    predicate: string;
+    description: string;
+  }[];
   attendance: Record<string, number>;
   state: string;
   issues: string[];
@@ -435,6 +459,17 @@ async function reportData(studentId: number, termId: number): Promise<{
     termId
   );
   const sections = Object.fromEntries(sectionRows.map((section) => [section.section_key, section.content]));
+  const extracurricularAssessments = includeExtracurricular ? await many<{
+    id: number;
+    activity: string;
+    predicate: string;
+    description: string;
+  }>(
+    `SELECT id, activity, predicate, description FROM extracurricular_assessments
+     WHERE student_id = ? AND term_id = ? ORDER BY activity`,
+    studentId,
+    termId
+  ) : [];
   const counts = await many<{ status: string; count: string }>(
       `SELECT status, COUNT(*) AS count FROM attendance
        WHERE student_id = ? AND attendance_date BETWEEN ? AND ? GROUP BY status`,
@@ -487,6 +522,7 @@ async function reportData(studentId: number, termId: number): Promise<{
     term,
     subjects,
     sections,
+    extracurricularAssessments,
     attendance,
     state: stateRow?.status ?? 'draft',
     issues
@@ -1620,46 +1656,87 @@ app.post(
     const studentId = Number(req.body.studentId);
     const objectiveId = Number(req.body.objectiveId);
     const termId = Number(req.body.termId);
-    const kind = req.body.kind as AssessmentKind;
-    const title = requireText(req.body.title, 'Nama penilaian');
-    const score = Number(req.body.score);
-    const maxScore = Number(req.body.maxScore);
-    const assessedOn = safeDate(req.body.assessedOn, 'Tanggal penilaian');
-    if (!['formative', 'summative'].includes(kind)) throw new Error('Jenis penilaian tidak valid.');
-    if (!Number.isFinite(score) || !Number.isFinite(maxScore) || score < 0 || score > maxScore) {
-      throw new Error('Nilai harus berada di antara 0 dan nilai maksimal.');
+    const includeAssessment =
+      req.body.includeAssessment === undefined ||
+      req.body.includeAssessment === true ||
+      req.body.includeAssessment === 'true';
+    const narrative = optionalText(req.body.narrative, 'Narasi capaian', 2000);
+    if (!includeAssessment && !narrative) {
+      throw new Error('Isi narasi atau aktifkan pencatatan asesmen.');
+    }
+    let kind: AssessmentKind | undefined;
+    let title: string | undefined;
+    let score: number | undefined;
+    let maxScore: number | undefined;
+    let assessedOn: string | undefined;
+    if (includeAssessment) {
+      kind = req.body.kind as AssessmentKind;
+      title = requireText(req.body.title, 'Nama penilaian', 150);
+      score = Number(req.body.score);
+      maxScore = Number(req.body.maxScore);
+      assessedOn = safeDate(req.body.assessedOn, 'Tanggal penilaian');
+      if (!['formative', 'summative'].includes(kind)) {
+        throw new Error('Jenis penilaian tidak valid.');
+      }
+      if (
+        req.body.score == null || req.body.score === '' ||
+        req.body.maxScore == null || req.body.maxScore === '' ||
+        !Number.isFinite(score) || !Number.isFinite(maxScore) ||
+        score < 0 || score > maxScore
+      ) {
+        throw new Error('Nilai harus berada di antara 0 dan nilai maksimal.');
+      }
     }
     const relationship = await one<{ id: number; class_id: number; subject_id: number }>(
-        `SELECT students.id, students.class_id, learning_objectives.subject_id
-         FROM students
-         JOIN classes ON classes.id = students.class_id
-         JOIN learning_objectives ON learning_objectives.id = ?
-         JOIN subjects ON subjects.id = learning_objectives.subject_id
-         WHERE students.id = ? AND classes.grade = subjects.grade AND classes.phase = subjects.phase`,
-        objectiveId,
-        studentId
-      );
+      `SELECT students.id, students.class_id, learning_objectives.subject_id
+       FROM students
+       JOIN classes ON classes.id = students.class_id
+       JOIN learning_objectives ON learning_objectives.id = ?
+       JOIN subjects ON subjects.id = learning_objectives.subject_id
+       WHERE students.id = ? AND classes.grade = subjects.grade AND classes.phase = subjects.phase`,
+      objectiveId,
+      studentId
+    );
     if (!relationship) throw new Error('TP dan siswa harus berasal dari kelas/fase yang sama.');
-      await assertTeachingAssignment(req.user!, relationship.class_id, relationship.subject_id);
+    await assertTeachingAssignment(req.user!, relationship.class_id, relationship.subject_id);
     if (!(await one('SELECT id FROM academic_terms WHERE id = ?', termId))) {
       throw new Error('Periode tidak ditemukan.');
     }
     await assertReportDraft(studentId, termId);
-    const result = await one<{ id: number }>(
-        `INSERT INTO assessments
-         (student_id, objective_id, term_id, kind, title, score, max_score, assessed_on, created_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
-        studentId,
-        objectiveId,
-        termId,
-        kind,
-        title,
-        score,
-        maxScore,
-        assessedOn,
-        req.user!.id
+    const assessmentId = await transaction(async (client) => {
+      let id: number | null = null;
+      if (includeAssessment) {
+        const result = await client.query<{ id: number }>(
+          `INSERT INTO assessments
+           (student_id, objective_id, term_id, kind, title, score, max_score, assessed_on, created_by)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
+          [studentId, objectiveId, termId, kind, title, score, maxScore, assessedOn, req.user!.id]
+        );
+        id = result.rows[0]!.id;
+      }
+      if (narrative) {
+        await client.query(
+          `INSERT INTO narratives (student_id, subject_id, term_id, content, reviewed_by, reviewed_at)
+           VALUES ($1, $2, $3, $4, NULL, NULL)
+           ON CONFLICT(student_id, subject_id, term_id) DO UPDATE SET
+             content = excluded.content, reviewed_by = NULL, reviewed_at = NULL,
+             updated_at = CURRENT_TIMESTAMP`,
+          [studentId, relationship.subject_id, termId, narrative]
+        );
+      }
+      return id;
+    });
+    if (assessmentId !== null) {
+      await audit(req.user!.id, 'record_assessment', 'assessment', assessmentId);
+    }
+    if (narrative) {
+      await audit(
+        req.user!.id,
+        'save_narrative',
+        'narrative',
+        `${studentId}:${relationship.subject_id}:${termId}`
       );
-    await audit(req.user!.id, 'record_assessment', 'assessment', result!.id);
+    }
     res.status(201).json({ ok: true });
   })
 );
@@ -1757,15 +1834,281 @@ app.post(
     await assertHomeroomClassAccess(req.user!, studentClass.class_id);
     await assertReportDraft(studentId, termId);
     await execute(
-      `INSERT INTO report_sections (student_id, term_id, section_key, content) VALUES (?, ?, ?, ?)
+      `INSERT INTO report_sections (student_id, term_id, section_key, content, updated_by)
+       VALUES (?, ?, ?, ?, ?)
        ON CONFLICT(student_id, term_id, section_key) DO UPDATE SET
-         content = excluded.content, updated_at = CURRENT_TIMESTAMP`,
+         content = excluded.content, updated_by = excluded.updated_by,
+         updated_at = CURRENT_TIMESTAMP`,
       studentId,
       termId,
       sectionKey,
-      content
+      content,
+      req.user!.id
     );
     await audit(req.user!.id, 'save_report_section', 'report_section', `${studentId}:${sectionKey}`);
+    res.json({ ok: true });
+  })
+);
+
+app.get(
+  '/api/homeroom/notes',
+  requireAuth,
+  requireRole('homeroom_teacher'),
+  route(async (req, res) => {
+    const termId = requireId(req.query.termId, 'Periode');
+    const classId = requireId(req.query.classId, 'Rombel');
+    if (!(await one('SELECT id FROM academic_terms WHERE id = ?', termId))) {
+      throw new Error('Periode akademik tidak ditemukan.');
+    }
+    await assertAssignedHomeroomClassAccess(req.user!, classId);
+    const notes = await many(
+      `SELECT students.id AS student_id, students.student_code, students.name AS student_name,
+              students.class_id, classes.name AS class_name, report_sections.content,
+              report_states.status
+       FROM students
+       JOIN classes ON classes.id = students.class_id
+       LEFT JOIN report_sections
+         ON report_sections.student_id = students.id
+        AND report_sections.term_id = ?
+        AND report_sections.section_key = 'catatan_wali_kelas'
+       LEFT JOIN report_states
+         ON report_states.student_id = students.id AND report_states.term_id = ?
+       WHERE students.class_id = ?
+       ORDER BY students.name`,
+      termId,
+      termId,
+      classId
+    );
+    res.json({ notes });
+  })
+);
+
+app.post(
+  '/api/homeroom/notes',
+  requireAuth,
+  requireRole('homeroom_teacher'),
+  route(async (req, res) => {
+    const studentId = requireId(req.body.studentId, 'Siswa');
+    const termId = requireId(req.body.termId, 'Periode');
+    const content = optionalText(req.body.content, 'Catatan wali kelas', 4000);
+    const student = await one<{ class_id: number }>(
+      'SELECT class_id FROM students WHERE id = ?',
+      studentId
+    );
+    if (!student) throw new Error('Siswa tidak ditemukan.');
+    await assertAssignedHomeroomClassAccess(req.user!, student.class_id);
+    if (!(await one('SELECT id FROM academic_terms WHERE id = ?', termId))) {
+      throw new Error('Periode akademik tidak ditemukan.');
+    }
+    await assertReportDraft(studentId, termId);
+    if (content) {
+      await execute(
+        `INSERT INTO report_sections
+           (student_id, term_id, section_key, content, updated_by)
+         VALUES (?, ?, 'catatan_wali_kelas', ?, ?)
+         ON CONFLICT(student_id, term_id, section_key) DO UPDATE SET
+           content = excluded.content, updated_by = excluded.updated_by,
+           updated_at = CURRENT_TIMESTAMP`,
+        studentId,
+        termId,
+        content,
+        req.user!.id
+      );
+    } else {
+      await execute(
+        `DELETE FROM report_sections
+         WHERE student_id = ? AND term_id = ? AND section_key = 'catatan_wali_kelas'`,
+        studentId,
+        termId
+      );
+    }
+    await audit(req.user!.id, 'save_homeroom_note', 'report_section', `${studentId}:${termId}`);
+    res.json({ ok: true });
+  })
+);
+
+app.post(
+  '/api/homeroom/notes/bulk',
+  requireAuth,
+  requireRole('homeroom_teacher'),
+  route(async (req, res) => {
+    const classId = requireId(req.body.classId, 'Rombel');
+    const termId = requireId(req.body.termId, 'Periode');
+    const content = requireText(req.body.content, 'Catatan wali kelas', 4000);
+    await assertAssignedHomeroomClassAccess(req.user!, classId);
+    if (!(await one('SELECT id FROM academic_terms WHERE id = ?', termId))) {
+      throw new Error('Periode akademik tidak ditemukan.');
+    }
+    const savedCount = await transaction(async (client) => {
+      const result = await client.query<{ student_id: number }>(
+        `INSERT INTO report_sections
+           (student_id, term_id, section_key, content, updated_by)
+         SELECT students.id, $2, 'catatan_wali_kelas', $3, $4
+         FROM students
+         WHERE students.class_id = $1
+           AND NOT EXISTS (
+             SELECT 1 FROM report_sections
+             WHERE report_sections.student_id = students.id
+               AND report_sections.term_id = $2
+               AND report_sections.section_key = 'catatan_wali_kelas'
+               AND BTRIM(report_sections.content) <> ''
+           )
+           AND NOT EXISTS (
+             SELECT 1 FROM report_states
+             WHERE report_states.student_id = students.id
+               AND report_states.term_id = $2
+               AND report_states.status <> 'draft'
+           )
+         ON CONFLICT (student_id, term_id, section_key) DO UPDATE SET
+           content = excluded.content, updated_by = excluded.updated_by,
+           updated_at = CURRENT_TIMESTAMP
+         WHERE BTRIM(report_sections.content) = ''
+         RETURNING student_id`,
+        [classId, termId, content, req.user!.id]
+      );
+      return result.rows.length;
+    });
+    if (savedCount) {
+      await audit(
+        req.user!.id,
+        'bulk_save_homeroom_notes',
+        'report_section',
+        `${classId}:${termId}:${savedCount}`
+      );
+    }
+    res.json({ ok: true, savedCount });
+  })
+);
+
+app.get(
+  '/api/extracurricular-assessments',
+  requireAuth,
+  requireRole('homeroom_teacher'),
+  route(async (req, res) => {
+    const termId = requireId(req.query.termId, 'Periode');
+    const classId = requireId(req.query.classId, 'Rombel');
+    if (!(await one('SELECT id FROM academic_terms WHERE id = ?', termId))) {
+      throw new Error('Periode akademik tidak ditemukan.');
+    }
+    await assertAssignedHomeroomClassAccess(req.user!, classId);
+    const assessments = await many(
+      `SELECT extracurricular_assessments.id, extracurricular_assessments.student_id,
+              students.name AS student_name, students.student_code, students.class_id,
+              extracurricular_assessments.activity, extracurricular_assessments.predicate,
+              extracurricular_assessments.description, report_states.status AS report_status
+       FROM extracurricular_assessments
+       JOIN students ON students.id = extracurricular_assessments.student_id
+       LEFT JOIN report_states
+         ON report_states.student_id = extracurricular_assessments.student_id
+        AND report_states.term_id = extracurricular_assessments.term_id
+       WHERE students.class_id = ? AND extracurricular_assessments.term_id = ?
+       ORDER BY students.name, extracurricular_assessments.activity`,
+      classId,
+      termId
+    );
+    res.json({ assessments });
+  })
+);
+
+app.post(
+  '/api/extracurricular-assessments',
+  requireAuth,
+  requireRole('homeroom_teacher'),
+  route(async (req, res) => {
+    const id =
+      req.body.id == null || req.body.id === ''
+        ? null
+        : requireId(req.body.id, 'Nilai ekstrakurikuler');
+    const studentId = requireId(req.body.studentId, 'Siswa');
+    const termId = requireId(req.body.termId, 'Periode');
+    const activity = requireText(req.body.activity, 'Nama kegiatan', 120);
+    const predicate = requireText(req.body.predicate, 'Predikat', 20);
+    const description = optionalText(req.body.description, 'Keterangan', 1000) ?? '';
+    if (!['sangat_baik', 'baik', 'cukup', 'kurang'].includes(predicate)) {
+      throw new Error('Predikat ekstrakurikuler tidak valid.');
+    }
+    const student = await one<{ class_id: number }>(
+      'SELECT class_id FROM students WHERE id = ?',
+      studentId
+    );
+    if (!student) throw new Error('Siswa tidak ditemukan.');
+    await assertAssignedHomeroomClassAccess(req.user!, student.class_id);
+    if (!(await one('SELECT id FROM academic_terms WHERE id = ?', termId))) {
+      throw new Error('Periode akademik tidak ditemukan.');
+    }
+    await assertReportDraft(studentId, termId);
+    if (id) {
+      const existing = await one<{ student_id: number; term_id: number }>(
+        'SELECT student_id, term_id FROM extracurricular_assessments WHERE id = ?',
+        id
+      );
+      if (!existing) throw new Error('Nilai ekstrakurikuler tidak ditemukan.');
+      const existingStudent = await one<{ class_id: number }>(
+        'SELECT class_id FROM students WHERE id = ?',
+        existing.student_id
+      );
+      if (!existingStudent) throw new Error('Siswa tidak ditemukan.');
+      await assertAssignedHomeroomClassAccess(req.user!, existingStudent.class_id);
+      await assertReportDraft(existing.student_id, existing.term_id);
+      await execute(
+        `UPDATE extracurricular_assessments SET
+           student_id = ?, term_id = ?, activity = ?, predicate = ?, description = ?,
+           updated_by = ?, updated_at = CURRENT_TIMESTAMP
+         WHERE id = ?`,
+        studentId,
+        termId,
+        activity,
+        predicate,
+        description,
+        req.user!.id,
+        id
+      );
+    } else {
+      await execute(
+        `INSERT INTO extracurricular_assessments
+           (student_id, term_id, activity, predicate, description, updated_by)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(student_id, term_id, activity) DO UPDATE SET
+           predicate = excluded.predicate, description = excluded.description,
+           updated_by = excluded.updated_by, updated_at = CURRENT_TIMESTAMP`,
+        studentId,
+        termId,
+        activity,
+        predicate,
+        description,
+        req.user!.id
+      );
+    }
+    await audit(
+      req.user!.id,
+      id ? 'edit_extracurricular_assessment' : 'save_extracurricular_assessment',
+      'extracurricular_assessment',
+      id ?? `${studentId}:${termId}:${activity}`
+    );
+    res.json({ ok: true });
+  })
+);
+
+app.delete(
+  '/api/extracurricular-assessments/:id',
+  requireAuth,
+  requireRole('homeroom_teacher'),
+  route(async (req, res) => {
+    const id = requireId(req.params.id, 'Nilai ekstrakurikuler');
+    const existing = await one<{ student_id: number; term_id: number }>(
+      'SELECT student_id, term_id FROM extracurricular_assessments WHERE id = ?',
+      id
+    );
+    if (!existing) throw new Error('Nilai ekstrakurikuler tidak ditemukan.');
+    const student = await one<{ class_id: number }>(
+      'SELECT class_id FROM students WHERE id = ?',
+      existing.student_id
+    );
+    if (!student) throw new Error('Siswa tidak ditemukan.');
+    await assertAssignedHomeroomClassAccess(req.user!, student.class_id);
+    await assertReportDraft(existing.student_id, existing.term_id);
+    await execute('DELETE FROM extracurricular_assessments WHERE id = ?', id);
+    await audit(req.user!.id, 'delete_extracurricular_assessment', 'extracurricular_assessment', id);
     res.json({ ok: true });
   })
 );
@@ -1967,6 +2310,83 @@ app.post(
 );
 
 app.get(
+  '/api/dashboard/progress',
+  requireAuth,
+  requireRole('homeroom_teacher', 'principal'),
+  route(async (req, res) => {
+    const termId = requireId(req.query.termId, 'Periode');
+    if (!(await one('SELECT id FROM academic_terms WHERE id = ?', termId))) {
+      throw new Error('Periode akademik tidak ditemukan.');
+    }
+    const isPrincipal = hasRole(req.user!.roles, 'principal');
+    const assignmentFilter = isPrincipal
+      ? ''
+      : `WHERE EXISTS (
+           SELECT 1 FROM homeroom_class_assignments
+           WHERE homeroom_class_assignments.user_id = ?
+             AND homeroom_class_assignments.class_id = classes.id
+         )`;
+    const assignmentParameters = isPrincipal ? [] : [req.user!.id];
+    const teacherProgress = await many(
+      `SELECT classes.id AS class_id, classes.name AS class_name,
+              subjects.id AS subject_id, subjects.name AS subject_name,
+              STRING_AGG(DISTINCT teachers.name, ', ' ORDER BY teachers.name) AS teacher_names,
+              COUNT(DISTINCT students.id)::integer AS student_count,
+              COUNT(DISTINCT CASE WHEN assessments.id IS NOT NULL THEN students.id END)::integer
+                AS assessed_student_count,
+              COUNT(DISTINCT CASE WHEN narratives.id IS NOT NULL THEN students.id END)::integer
+                AS narrative_student_count,
+              COUNT(DISTINCT CASE WHEN narratives.reviewed_at IS NOT NULL THEN students.id END)::integer
+                AS reviewed_narrative_count
+       FROM teacher_assignments
+       JOIN users AS teachers ON teachers.id = teacher_assignments.user_id
+       JOIN classes ON classes.id = teacher_assignments.class_id
+       JOIN subjects ON subjects.id = teacher_assignments.subject_id
+       LEFT JOIN students ON students.class_id = classes.id
+       LEFT JOIN learning_objectives
+         ON learning_objectives.subject_id = subjects.id
+       LEFT JOIN assessments
+         ON assessments.student_id = students.id
+        AND assessments.objective_id = learning_objectives.id
+        AND assessments.term_id = ?
+       LEFT JOIN narratives
+         ON narratives.student_id = students.id
+        AND narratives.subject_id = subjects.id
+        AND narratives.term_id = ?
+       ${assignmentFilter}
+       GROUP BY classes.id, classes.name, subjects.id, subjects.name
+       ORDER BY classes.name, subjects.name`,
+      termId,
+      termId,
+      ...assignmentParameters
+    );
+    const homeroomProgress = await many(
+      `SELECT classes.id AS class_id, classes.name AS class_name,
+              STRING_AGG(DISTINCT homeroom_teachers.name, ', ' ORDER BY homeroom_teachers.name)
+                FILTER (WHERE homeroom_teachers.name IS NOT NULL) AS homeroom_teacher_names,
+              COUNT(DISTINCT students.id)::integer AS student_count,
+              COUNT(DISTINCT CASE WHEN NULLIF(BTRIM(report_sections.content), '') IS NOT NULL THEN students.id END)::integer
+                AS note_count
+       FROM classes
+       LEFT JOIN homeroom_class_assignments
+         ON homeroom_class_assignments.class_id = classes.id
+       LEFT JOIN users AS homeroom_teachers
+         ON homeroom_teachers.id = homeroom_class_assignments.user_id
+       LEFT JOIN students ON students.class_id = classes.id
+       LEFT JOIN report_sections
+         ON report_sections.student_id = students.id
+        AND report_sections.term_id = ?
+        AND report_sections.section_key = 'catatan_wali_kelas'
+       ${isPrincipal ? '' : assignmentFilter}
+       GROUP BY classes.id, classes.name
+       ORDER BY classes.name`,
+      ...(isPrincipal ? [termId] : [termId, ...assignmentParameters])
+    );
+    res.json({ teacherProgress, homeroomProgress });
+  })
+);
+
+app.get(
   '/api/reports',
   requireAuth,
   route(async (req, res) => {
@@ -2132,7 +2552,7 @@ app.get(
   route(async (req, res) => {
     const studentId = requireId(req.params.studentId, 'Siswa');
     const termId = requireId(req.query.termId, 'Periode');
-    const report = await reportData(studentId, termId);
+    const report = await reportData(studentId, termId, true);
     if (report.state !== 'finalized') {
       fail(res, 409, 'Rapor hanya dapat dicetak setelah disetujui dan difinalisasi.');
       return;
