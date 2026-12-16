@@ -13,6 +13,8 @@ interface SchoolSettings {
   province: string | null;
   website: string | null;
   email: string | null;
+  principal_name: string | null;
+  kktp: number | null;
 }
 
 interface StudentProfile {
@@ -47,7 +49,12 @@ interface StudentProfile {
 interface ReportResponse {
   student: StudentProfile;
   term: { academic_year: string; semester: number };
-  subjects: { name: string; score: number | null; narrative: string | null }[];
+  subjects: {
+    name: string;
+    category: 'general' | 'local_content' | 'school_specific';
+    score: number | null;
+    narrative: string | null;
+  }[];
   sections: Record<string, string>;
   extracurricularAssessments: {
     activity: string;
@@ -181,13 +188,58 @@ function renderBiodata(result: PrintStudentResponse): string {
 
 function renderReport(result: ReportResponse): string {
   const { student, term, settings } = result;
-  const logo = settings.logo_url ? `<img src="${esc(settings.logo_url)}" alt="Logo sekolah" />` : '';
   const address = schoolAddress(settings);
   const section = (key: string, title: string): string => {
     const content = result.sections[key];
     if (!content) return '';
     return `<section class="report-box"><h2>${title}</h2><div class="report-section">${esc(content)}</div></section>`;
   };
+  const categorySubjects = (category: ReportResponse['subjects'][number]['category']) =>
+    result.subjects.filter((subject) => (subject.category ?? 'general') === category);
+  const identityColumn = (fields: [string, unknown][]): string =>
+    `<div>${fields.map(([label, value]) => `<div><strong>${label}</strong><span>${display(value)}</span></div>`).join('')}</div>`;
+  const identity = `<div class="report-identity">
+    ${identityColumn([
+      ['Nama Peserta Didik', student.name],
+      ['NISN / NIS', `${student.nisn || '—'} / ${student.student_code}`],
+      ['Nama Sekolah', settings.name],
+      ['Alamat Sekolah', address]
+    ])}
+    ${identityColumn([
+      ['Kelas', `${student.grade} (${student.class_name})`],
+      ['Fase', student.phase],
+      ['Semester', term.semester === 1 ? 'Ganjil' : 'Genap'],
+      ['Tahun Pelajaran', term.academic_year]
+    ])}
+  </div>`;
+  const tableHead = `<thead><tr><th>No</th><th>Mata Pelajaran</th><th>Nilai Akhir</th><th>Capaian Kompetensi</th></tr></thead>`;
+  const subjectRows = (subjects: ReportResponse['subjects']): string =>
+    subjects.map((subject, index) => {
+      const belowKktp = subject.score !== null && settings.kktp !== null && subject.score < settings.kktp;
+      return `<tr><td>${index + 1}</td><td>${esc(subject.name)}</td><td>${subject.score === null ? '—' : `<span class="${belowKktp ? 'below-kktp' : ''}">${esc(subject.score)}</span>`}</td><td>${display(subject.narrative)}</td></tr>`;
+    }).join('');
+  const standardCategory = (
+    category: 'general' | 'local_content',
+    title: string
+  ): string => {
+    const subjects = categorySubjects(category);
+    if (!subjects.length) return '';
+    return `<h2 class="report-subtitle">${title}</h2><table class="report-table subject-category-table">${tableHead}<tbody>${subjectRows(subjects)}</tbody></table>`;
+  };
+  const schoolSpecificSubjects = categorySubjects('school_specific');
+  const schoolSpecific = schoolSpecificSubjects.length
+    ? `<table class="report-table subject-category-table school-specific-table">
+        <thead>
+          <tr><th colspan="4"><div class="school-specific-heading">
+            <div><strong>Nama Satuan Pendidikan</strong><span>${display(settings.name)}</span><strong>Alamat</strong><span>${display(address)}</span><strong>Nama Peserta Didik</strong><span>${display(student.name)}</span><strong>Nomor Induk / NISN</strong><span>${display(student.student_code)} / ${display(student.nisn)}</span></div>
+            <div><strong>Kelas</strong><span>${display(student.grade)} (${display(student.class_name)})</span><strong>Semester</strong><span>${term.semester === 1 ? '1 (Ganjil)' : '2 (Genap)'}</span><strong>Fase</strong><span>${display(student.phase)}</span><strong>Tahun Pelajaran</strong><span>${display(term.academic_year)}</span></div>
+          </div></th></tr>
+          <tr><th colspan="4" class="school-specific-title">C. Mata Pelajaran Kekhasan Satuan Pendidikan</th></tr>
+          <tr><th>No</th><th>Mata Pelajaran</th><th>Nilai Akhir</th><th>Capaian Kompetensi</th></tr>
+        </thead>
+        <tbody>${subjectRows(schoolSpecificSubjects)}</tbody>
+      </table>`
+    : '';
   const extracurricular = (result.sections.ekstrakurikuler ?? '')
     .split(/\r?\n/)
     .map((line) => line.trim())
@@ -209,18 +261,12 @@ function renderReport(result: ReportResponse): string {
   ];
   return `
     <article class="print-page report-print">
-      <header class="report-header">${logo}<div><h1>${display(settings.name || 'Laporan Hasil Belajar')}</h1><p>${display(address)}</p></div></header>
-      <h2 class="report-document-title">LAPORAN HASIL BELAJAR<br />(RAPOR)</h2>
-      <div class="report-identity">
-        <div><strong>Nama Murid</strong><span>${display(student.name)}</span><strong>Kelas</strong><span>${display(student.grade)} ${display(student.class_name)}</span></div>
-        <div><strong>NIS / NISN</strong><span>${display(student.student_code)} / ${display(student.nisn)}</span><strong>Fase</strong><span>${display(student.phase)}</span></div>
-        <div><strong>Sekolah</strong><span>${display(settings.name)}</span><strong>Semester</strong><span>${term.semester === 1 ? 'Ganjil' : 'Genap'}</span></div>
-        <div><strong>Alamat</strong><span>${display(address)}</span><strong>Tahun Ajaran</strong><span>${display(term.academic_year)}</span></div>
-      </div>
-      <h2 class="report-subtitle">A. Mata Pelajaran</h2>
-      <table class="report-table"><thead><tr><th>No</th><th>Mata Pelajaran</th><th>Nilai Akhir</th><th>Capaian Kompetensi</th></tr></thead><tbody>
-        ${result.subjects.map((subject, index) => `<tr><td>${index + 1}</td><td>${esc(subject.name)}</td><td>${subject.score === null ? '—' : esc(subject.score)}</td><td>${display(subject.narrative)}</td></tr>`).join('')}
-      </tbody></table>
+      <h1 class="report-document-title">RAPOR PESERTA DIDIK DAN PROFIL PESERTA DIDIK</h1>
+      ${identity}
+      <div class="report-kktp"><strong>KKTP SATUAN PENDIDIKAN :</strong><span>${settings.kktp === null ? '—' : esc(settings.kktp)}</span></div>
+      ${standardCategory('general', 'A. Mata Pelajaran Umum')}
+      ${standardCategory('local_content', 'B. Muatan Lokal')}
+      ${schoolSpecific}
       ${section('kokurikuler', 'Kokurikuler')}
       ${result.sections.profil ? section('profil', 'Perkembangan Profil') : ''}
       ${extracurricular.length ? `<table class="report-table extracurricular-table"><thead><tr><th>No</th><th>Ekstrakurikuler</th><th>Keterangan</th></tr></thead><tbody>${extracurricular.join('')}</tbody></table>` : ''}
@@ -235,7 +281,8 @@ function renderReport(result: ReportResponse): string {
         <div><strong>Orang Tua / Wali Murid</strong><span></span><i></i></div>
         <div><strong>Wali Kelas</strong><span></span><b>${display(result.homeroomTeacher)}</b></div>
       </div>
-      <div class="principal-signature"><strong>Kepala Sekolah</strong><span></span></div>
+      <div class="principal-signature"><strong>Kepala Sekolah</strong><span></span><b>${display(settings.principal_name)}</b></div>
+      <footer class="report-print-footer"><span>${esc(student.name)}</span><span class="printed-page-number"></span></footer>
     </article>`;
 }
 

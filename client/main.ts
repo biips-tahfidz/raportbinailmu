@@ -36,6 +36,7 @@ interface AppData {
     name: string | null;
     logo_url: string | null;
     city: string | null;
+    principal_name: string | null;
     npsn: string | null;
     address: string | null;
     postal_code: string | null;
@@ -45,6 +46,7 @@ interface AppData {
     province: string | null;
     website: string | null;
     email: string | null;
+    kktp: number | null;
   };
   users: UserRow[];
   attendanceImports: Row[];
@@ -576,15 +578,24 @@ function renderSubjects(): string {
   const initialRule = relevantSubjects.length
     ? scoreRules.find((item) => Number(item.subject_id) === Number(relevantSubjects[0]!.id) && Number(item.term_id) === Number(termId))
     : undefined;
+  const categoryLabel = (category: unknown): string => ({
+    general: 'A. Mata Pelajaran Umum',
+    local_content: 'B. Muatan Lokal',
+    school_specific: 'C. Kekhasan Satuan Pendidikan'
+  }[String(category)] ?? 'A. Mata Pelajaran Umum');
+  const categoryOptions = (category: unknown): string => `
+    <option value="general" ${category === 'general' ? 'selected' : ''}>A. Mata Pelajaran Umum</option>
+    <option value="local_content" ${category === 'local_content' ? 'selected' : ''}>B. Muatan Lokal</option>
+    <option value="school_specific" ${category === 'school_specific' ? 'selected' : ''}>C. Mata Pelajaran Kekhasan Satuan Pendidikan</option>`;
   return `
     ${pageHead('Kurikulum', 'Mata pelajaran dan TP', 'Struktur fleksibel per kelas/fase. Atur bobot nilai per periode tanpa formula bawaan.', termSelect())}
     <div class="grid two">
       <div class="stack">
         <article class="card"><h3 class="section-title">Mata pelajaran</h3>
-          ${relevantSubjects.length ? `<div class="table-wrap"><table><thead><tr><th>Mata pelajaran</th><th>Kelas</th><th>TP</th>${canManage ? '<th>Aksi</th>' : ''}</tr></thead><tbody>${relevantSubjects.map((subject) => `<tr><td><strong>${esc(subject.name)}</strong></td><td>${esc(subject.grade)} · Fase ${esc(subject.phase)}</td><td>${objectives.filter((objective) => Number(objective.subject_id) === Number(subject.id)).length}</td>${canManage ? `<td><div class="actions"><button class="button secondary small" data-edit="subject" data-id="${esc(subject.id)}">Edit</button><button class="button danger small" data-delete="subject" data-id="${esc(subject.id)}">Hapus</button></div></td>` : ''}</tr>`).join('')}</tbody></table></div>` : empty('Belum ada mata pelajaran.')}
-          ${editingSubject ? `<hr class="divider" /><h3 class="section-title">Edit mata pelajaran</h3><form class="stack" data-action="editSubject"><input type="hidden" name="id" value="${esc(editingSubject.id)}" /><div class="form-grid"><div class="field"><label>Nama mata pelajaran</label><input name="name" value="${esc(editingSubject.name)}" required /></div><div class="field"><label>Kelas</label><select name="grade" required>${[1, 2, 3, 4, 5, 6].map((grade) => `<option value="${grade}" ${Number(editingSubject.grade) === grade ? 'selected' : ''}>Kelas ${grade} · Fase ${grade < 3 ? 'A' : grade < 5 ? 'B' : 'C'}</option>`).join('')}</select></div></div><p class="hint">Tingkat dikunci setelah TP/bobot digunakan; nama dikunci setelah rapor pada kelas/fase ini ditinjau.</p><div class="actions"><button class="button primary" type="submit">Simpan perubahan</button><button class="button secondary" type="button" data-edit-cancel>Batal</button></div></form>` : ''}
+          ${relevantSubjects.length ? `<div class="table-wrap"><table><thead><tr><th>Mata pelajaran</th><th>Kelas</th><th>Kategori rapor</th><th>TP</th>${canManage ? '<th>Aksi</th>' : ''}</tr></thead><tbody>${relevantSubjects.map((subject) => `<tr><td><strong>${esc(subject.name)}</strong></td><td>${esc(subject.grade)} · Fase ${esc(subject.phase)}</td><td>${esc(categoryLabel(subject.category))}</td><td>${objectives.filter((objective) => Number(objective.subject_id) === Number(subject.id)).length}</td>${canManage ? `<td><div class="actions"><button class="button secondary small" data-edit="subject" data-id="${esc(subject.id)}">Edit</button><button class="button danger small" data-delete="subject" data-id="${esc(subject.id)}">Hapus</button></div></td>` : ''}</tr>`).join('')}</tbody></table></div>` : empty('Belum ada mata pelajaran.')}
+          ${editingSubject ? `<hr class="divider" /><h3 class="section-title">Edit mata pelajaran</h3><form class="stack" data-action="editSubject"><input type="hidden" name="id" value="${esc(editingSubject.id)}" /><div class="form-grid"><div class="field"><label>Nama mata pelajaran</label><input name="name" value="${esc(editingSubject.name)}" required /></div><div class="field"><label>Kelas</label><select name="grade" required>${[1, 2, 3, 4, 5, 6].map((grade) => `<option value="${grade}" ${Number(editingSubject.grade) === grade ? 'selected' : ''}>Kelas ${grade} · Fase ${grade < 3 ? 'A' : grade < 5 ? 'B' : 'C'}</option>`).join('')}</select></div><div class="field full"><label>Kategori pada rapor</label><select name="category" required>${categoryOptions(editingSubject.category)}</select></div></div><p class="hint">Pilih A. Mata Pelajaran Umum, B. Muatan Lokal, atau C. Mata Pelajaran Kekhasan Satuan Pendidikan. Pengelompokan ini digunakan pada cetakan rapor.</p><div class="actions"><button class="button primary" type="submit">Simpan perubahan</button><button class="button secondary" type="button" data-edit-cancel>Batal</button></div></form>` : ''}
         </article>
-        ${canAddSubject ? `<article class="card"><h3 class="section-title">Tambah mata pelajaran</h3><form class="stack" data-action="subject"><div class="form-grid"><div class="field"><label>Nama mata pelajaran</label><input name="name" required /></div><div class="field"><label>Kelas</label><select name="grade">${[1, 2, 3, 4, 5, 6].map((grade) => `<option value="${grade}">Kelas ${grade} · Fase ${grade < 3 ? 'A' : grade < 5 ? 'B' : 'C'}</option>`).join('')}</select></div></div><button class="button primary" type="submit">Simpan mata pelajaran</button></form></article>` : ''}
+        ${canAddSubject ? `<article class="card"><h3 class="section-title">Tambah mata pelajaran</h3><form class="stack" data-action="subject"><div class="form-grid"><div class="field"><label>Nama mata pelajaran</label><input name="name" required /></div><div class="field"><label>Kelas</label><select name="grade">${[1, 2, 3, 4, 5, 6].map((grade) => `<option value="${grade}">Kelas ${grade} · Fase ${grade < 3 ? 'A' : grade < 5 ? 'B' : 'C'}</option>`).join('')}</select></div><div class="field full"><label>Kategori pada rapor</label><select name="category" required>${categoryOptions('general')}</select></div></div><button class="button primary" type="submit">Simpan mata pelajaran</button></form></article>` : ''}
         ${canAddObjective ? `<article class="card"><h3 class="section-title">Tambah tujuan pembelajaran</h3><form class="stack" data-action="objective"><div class="form-grid"><div class="field"><label>Mata pelajaran</label><select name="subjectId" required>${relevantSubjects.map((subject) => `<option value="${esc(subject.id)}">${esc(subject.name)} · Kelas ${esc(subject.grade)}</option>`).join('')}</select></div><div class="field"><label>Kode TP (opsional)</label><input name="code" /></div><div class="field full"><label>Deskripsi tujuan pembelajaran</label><textarea name="description" required></textarea></div></div><button class="button primary" type="submit" ${relevantSubjects.length ? '' : 'disabled'}>Simpan TP</button></form></article>` : ''}
       </div>
       <div class="stack">
@@ -700,6 +711,7 @@ function renderReports(): string {
         if (row.ready && row.status === 'homeroom_review' && hasRole('principal')) action = `<button class="button secondary small" data-report-action="approve" data-student="${row.student.id}">Setujui</button>`;
         if (row.ready && row.status === 'principal_approval' && hasRole('principal')) action = `<button class="button primary small" data-report-action="finalize" data-student="${row.student.id}">Finalkan</button>`;
         if (row.status === 'finalized') action = `<button class="button secondary small" data-report-action="print" data-student="${row.student.id}">Buka rapor</button>`;
+        if (row.status !== 'draft' && hasRole('principal')) action += `<button class="button danger small" data-report-action="reopen" data-student="${row.student.id}">Periksa ulang</button>`;
         return `<tr><td><strong>${esc(row.student.name)}</strong><div class="hint">${esc(row.student.student_code)} · ${esc(row.student.class_name)}</div></td><td>${scoreCells || '—'}</td><td>H ${row.attendance.H} · A ${row.attendance.A} · I ${row.attendance.I} · S ${row.attendance.S}</td><td>${statusBadge(row.status)}</td><td>${readyText}<div class="actions" style="margin-top:8px">${action}</div></td></tr>`;
       }).join('')}
       </tbody></table>` : empty(activeTerm ? 'Belum ada data rapor untuk periode ini.' : 'Tambahkan periode rapor di Pengaturan.')}
@@ -850,7 +862,7 @@ function renderSettings(): string {
   const editingTerm = editing?.type === 'term' ? data.terms.find((term) => Number(term.id) === editing!.id) : undefined;
   const editingUser = editing?.type === 'user' ? data.users.find((user) => Number(user.id) === editing!.id) : undefined;
   return `
-    ${pageHead('Kepala sekolah', 'Pengaturan sekolah', 'Identitas sekolah dapat dikosongkan; nama dan logo hanya muncul bila diisi.')}
+    ${pageHead('Kepala sekolah', 'Pengaturan sekolah', 'Kelola profil, KKTP, pengelompokan mata pelajaran, dan periode rapor.')}
     <div class="grid two">
       <article class="card"><h3 class="section-title">Identitas sekolah</h3>
         ${settings.logo_url ? `<img class="school-logo-preview" src="${esc(settings.logo_url)}" alt="Logo sekolah saat ini" />` : ''}
@@ -883,12 +895,14 @@ function renderSchoolSettingsForm(settings: AppData['settings']): string {
       ${field('regency', 'regency', 'Kabupaten/kota')}
       ${field('province', 'province', 'Provinsi')}
       ${field('city', 'city', 'Kota untuk tanggal dan tempat tanda tangan')}
+      ${field('principalName', 'principal_name', 'Nama kepala sekolah untuk cetak rapor')}
+      <div class="field"><label>KKTP Satuan Pendidikan (0–100)</label><input name="kktp" type="number" min="0" max="100" step="1" value="${esc(settings.kktp ?? '')}" placeholder="Contoh: 70" /></div>
       ${field('website', 'website', 'Website')}
       ${field('email', 'email', 'E-mail')}
       <div class="field full"><label>Unggah logo dari komputer (PNG, JPEG, atau WebP · maks. 1 MB)</label><input name="logoFile" type="file" accept="image/png,image/jpeg,image/webp" /></div>
       ${settings.logo_url ? '<label class="check-option"><input name="clearLogo" type="checkbox" value="true" /><span>Hapus logo saat ini</span></label>' : ''}
     </div>
-    <p class="hint">Lengkapi profil sekolah untuk dicetak pada cover rapor. Nama kepala sekolah sengaja tidak dicetak agar dapat ditandatangani manual. Jika logo tidak diganti atau dihapus, logo yang tersimpan tetap digunakan.</p>
+    <p class="hint">KKTP digunakan untuk memberi warna merah pada nilai akhir yang lebih rendah. Nama kepala sekolah akan dicetak di area tanda tangan. Jika logo tidak diganti atau dihapus, logo yang tersimpan tetap digunakan untuk cover.</p>
     <button class="button primary" type="submit">Simpan identitas sekolah</button>
   </form>`;
 }
@@ -1137,6 +1151,7 @@ async function handleReportAction(button: HTMLButtonElement): Promise<void> {
     window.open(`/report?studentId=${encodeURIComponent(studentId)}&termId=${encodeURIComponent(activeTermId)}`, '_blank', 'noopener');
     return;
   }
+  if (action === 'reopen' && !window.confirm('Buka kembali rapor untuk perbaikan? Tahap tinjauan dan persetujuan akan direset, tetapi seluruh isi rapor tetap tersimpan.')) return;
   await post(`/api/reports/${encodeURIComponent(studentId)}/${action}`, { termId: Number(activeTermId) });
   await refresh();
   showToast('Status rapor diperbarui.');
