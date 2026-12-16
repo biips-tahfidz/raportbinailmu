@@ -30,6 +30,7 @@ interface AppData {
   objectives: Row[];
   terms: Row[];
   rules: Row[];
+  assessments: AssessmentRow[];
   narratives: Row[];
   settings: {
     name: string | null;
@@ -74,6 +75,19 @@ interface StudentBiodata extends Row {
   guardian_occupation: string | null;
   guardian_address: string | null;
   photo_data: string | null;
+}
+interface AssessmentRow extends Row {
+  student_id: number;
+  objective_id: number;
+  term_id: number;
+  kind: 'formative' | 'summative';
+  title: string;
+  score: number;
+  max_score: number;
+  assessed_on: string;
+  subject_id: number;
+  subject_name: string;
+  objective_code: string | null;
 }
 interface ReportRow {
   student: { id: number; student_code: string; name: string; class_name: string };
@@ -150,6 +164,7 @@ let extracurricularRows: ExtracurricularRow[] = [];
 let homeroomClassId = '';
 let editingHomeroomNoteId: number | null = null;
 let editingExtracurricularId: number | null = null;
+let editingAssessmentId: number | null = null;
 let bulkNotesOpen = false;
 let toastTimer = 0;
 let editing: { type: string; id: number } | null = null;
@@ -385,6 +400,7 @@ function renderApp(): void {
       </main>
     </div>`;
   appRoot.querySelectorAll<HTMLFormElement>('form[data-action="assessment"]').forEach(syncLinkedChoices);
+  appRoot.querySelectorAll<HTMLFormElement>('form[data-action="assessment"]').forEach(updateAssessmentRecords);
 }
 
 function pageHead(eyebrow: string, title: string, description: string, right = ''): string {
@@ -594,7 +610,7 @@ function renderAssessments(): string {
   const objectiveOptions = data.objectives;
   return `
     ${pageHead('Guru mata pelajaran', 'Asesmen dan narasi', 'Catat nilai dan narasi capaian dalam satu alur, lalu tinjau narasi sebelum rapor wali kelas.', termSelect())}
-    ${teacher ? `<article class="card"><h3 class="section-title">Catatan asesmen & capaian</h3><form class="stack" data-action="assessment"><div class="form-grid">
+    ${teacher ? `<article class="card"><h3 class="section-title">Catatan asesmen & capaian</h3><form class="stack" data-action="assessment"><input type="hidden" name="assessmentId" value="" /><div class="form-grid">
         <div class="field"><label>Siswa</label><select name="studentId" required>${students.map((student) => `<option value="${esc(student.id)}" data-grade="${esc(student.grade)}" data-phase="${esc(student.phase)}" data-class-id="${esc(student.class_id)}">${esc(student.name)} · ${esc(student.class_name)}</option>`).join('')}</select></div>
         <div class="field"><label>Periode</label><select name="termId" required>${termOptions.map((term) => `<option value="${esc(term.id)}" ${String(term.id) === activeTermId ? 'selected' : ''}>${esc(term.academic_year)} · S${esc(term.semester)}</option>`).join('')}</select></div>
         <div class="field full"><label>Tujuan pembelajaran</label><select name="objectiveId" required>${objectiveOptions.map((objective) => `<option value="${esc(objective.id)}" data-grade="${esc(objective.grade)}" data-phase="${esc(objective.phase)}" data-subject-id="${esc(objective.subject_id)}">${esc(objective.subject_name)} · ${esc(objective.code || 'TP')} · K${esc(objective.grade)}</option>`).join('')}</select></div>
@@ -608,8 +624,10 @@ function renderAssessments(): string {
         </div></fieldset>
         <div class="field"><label>Narasi capaian (opsional)</label><textarea name="narrative" maxlength="2000" rows="4" placeholder="Jelaskan kekuatan dan hal yang dapat ditingkatkan secara spesifik."></textarea></div>
       </div>
-      <p class="hint">Matikan centang nilai asesmen untuk menyimpan narasi saja. Menyimpan ulang narasi akan menghapus tanda tinjauan agar diperiksa kembali.</p>
-      <button class="button primary" type="submit" data-assessment-submit ${students.length && objectiveOptions.length && termOptions.length ? '' : 'disabled'}>Simpan asesmen & narasi</button></form></article>` : `<div class="callout warning">Pencatatan asesmen dan peninjauan narasi hanya tersedia bagi akun guru mata pelajaran.</div>`}
+      <p class="hint">Matikan centang nilai asesmen untuk menyimpan narasi saja. Saat mengedit asesmen, narasi kosong tidak mengubah narasi yang sudah tersimpan. Menyimpan ulang narasi akan menghapus tanda tinjauan agar diperiksa kembali.</p>
+      <div class="actions"><button class="button primary" type="submit" data-assessment-submit ${students.length && objectiveOptions.length && termOptions.length ? '' : 'disabled'}>Simpan asesmen & narasi</button><button class="button secondary" type="button" data-cancel-assessment-edit hidden>Batal mengedit</button></div>
+      <p class="hint" data-assessment-editing-status hidden></p>
+      <div data-assessment-records></div></form></article>` : `<div class="callout warning">Pencatatan asesmen dan peninjauan narasi hanya tersedia bagi akun guru mata pelajaran.</div>`}
     ${teacher && data.narratives.length ? `<article class="card" style="margin-top:18px"><h3 class="section-title">Narasi untuk ditinjau</h3><div class="table-wrap"><table><thead><tr><th>Siswa</th><th>Mata pelajaran / periode</th><th>Narasi</th><th>Status</th></tr></thead><tbody>${data.narratives.map((narrative) => `<tr><td>${esc(narrative.student_name)}</td><td>${esc(narrative.subject_name)}<div class="hint">${esc(narrative.academic_year)} · S${esc(narrative.semester)}</div></td><td>${esc(narrative.content)}</td><td>${narrative.reviewed_at ? '<span class="badge good">Ditinjau</span>' : `<button class="button secondary small" data-review-narrative data-student="${esc(narrative.student_id)}" data-subject="${esc(narrative.subject_id)}" data-term="${esc(narrative.term_id)}">Tandai ditinjau</button>`}</td></tr>`).join('')}</tbody></table></div></article>` : ''}
     <article class="card" style="margin-top:18px"><h3 class="section-title">Alur kerja</h3><p class="hint">Gunakan siswa, kelas/fase, dan periode yang sesuai. Nilai dinormalisasi ke skala 100 per jenis asesmen, kemudian dihitung memakai bobot yang disimpan kepala sekolah untuk mata pelajaran dan periode tersebut. Nilai tidak otomatis diterbitkan.</p></article>`;
 }
@@ -912,7 +930,8 @@ async function handleSubmit(form: HTMLFormElement): Promise<void> {
   }
   if (action === 'assessment') {
     const includeAssessment = formData.has('includeAssessment');
-    await post('/api/assessments', {
+    const assessmentId = String(fields.assessmentId ?? '').trim();
+    const payload = {
       studentId: Number(fields.studentId),
       objectiveId: Number(fields.objectiveId),
       termId: Number(fields.termId),
@@ -925,12 +944,26 @@ async function handleSubmit(form: HTMLFormElement): Promise<void> {
         assessedOn: fields.assessedOn
       } : {}),
       narrative: String(fields.narrative ?? '').trim()
-    });
+    };
+    if (assessmentId) {
+      await request(`/api/assessments/${encodeURIComponent(assessmentId)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+    } else {
+      await post('/api/assessments', payload);
+    }
     activeTermId = String(fields.termId);
+    editingAssessmentId = null;
     await refresh();
-    showToast(includeAssessment
-      ? 'Asesmen dan narasi berhasil disimpan.'
-      : 'Narasi capaian berhasil disimpan.');
+    showToast(assessmentId
+      ? includeAssessment
+        ? 'Asesmen dan narasi berhasil diperbarui.'
+        : 'Narasi capaian berhasil diperbarui.'
+      : includeAssessment
+        ? 'Asesmen dan narasi berhasil disimpan.'
+        : 'Narasi capaian berhasil disimpan.');
     return;
   }
   if (action === 'homeroomNote') {
@@ -1159,9 +1192,125 @@ function syncLinkedChoices(form: HTMLFormElement): void {
   if (narrative) narrative.value = String(savedNarrative?.content ?? '');
 }
 
+function updateAssessmentRecords(form: HTMLFormElement): void {
+  const container = form.querySelector<HTMLElement>('[data-assessment-records]');
+  const studentId = Number(form.querySelector<HTMLSelectElement>('select[name="studentId"]')?.value);
+  const termId = Number(form.querySelector<HTMLSelectElement>('select[name="termId"]')?.value);
+  const subjectId = Number(
+    form.querySelector<HTMLSelectElement>('select[name="objectiveId"]')?.selectedOptions[0]?.dataset.subjectId
+  );
+  if (!container || !data || !studentId || !termId || !subjectId) return;
+
+  const assessments = data.assessments.filter((item) =>
+    Number(item.student_id) === studentId &&
+    Number(item.term_id) === termId &&
+    Number(item.subject_id) === subjectId
+  );
+  const narrative = data.narratives.find((item) =>
+    Number(item.student_id) === studentId &&
+    Number(item.term_id) === termId &&
+    Number(item.subject_id) === subjectId
+  );
+  const narrativeStatus = narrative
+    ? `Narasi tersimpan${narrative.reviewed_at ? ' dan sudah ditinjau' : ', belum ditinjau'}.`
+    : 'Belum ada narasi tersimpan untuk pilihan ini.';
+
+  container.innerHTML = `
+    <hr class="divider" />
+    <h4 class="section-title">Nilai tersimpan untuk siswa dan mapel ini</h4>
+    <p class="hint">${esc(narrativeStatus)}</p>
+    ${assessments.length ? `<div class="table-wrap"><table><thead><tr><th>Tanggal</th><th>Tujuan pembelajaran</th><th>Asesmen</th><th>Nilai</th><th>Aksi</th></tr></thead><tbody>
+      ${assessments.map((item) => `<tr>
+        <td>${esc(String(item.assessed_on).slice(0, 10))}</td>
+        <td>${esc(item.objective_code || 'TP')}</td>
+        <td>${item.kind === 'formative' ? 'Formatif' : 'Sumatif'}<div class="hint">${esc(item.title)}</div></td>
+        <td>${esc(item.score)} / ${esc(item.max_score)}</td>
+        <td><button class="button secondary small" type="button" data-edit-assessment="${esc(item.id)}">Update</button></td>
+      </tr>`).join('')}
+    </tbody></table></div>` : empty('Belum ada nilai asesmen tersimpan untuk pilihan ini.')}`;
+}
+
+function leaveAssessmentEdit(form: HTMLFormElement): void {
+  editingAssessmentId = null;
+  const assessmentId = form.querySelector<HTMLInputElement>('input[name="assessmentId"]');
+  const submit = form.querySelector<HTMLButtonElement>('[data-assessment-submit]');
+  const cancel = form.querySelector<HTMLButtonElement>('[data-cancel-assessment-edit]');
+  const status = form.querySelector<HTMLElement>('[data-assessment-editing-status]');
+  if (assessmentId) assessmentId.value = '';
+  if (submit) {
+    submit.textContent = form.querySelector<HTMLInputElement>('[data-toggle-assessment]')?.checked
+      ? 'Simpan asesmen & narasi'
+      : 'Simpan narasi saja';
+  }
+  if (cancel) cancel.hidden = true;
+  if (status) status.hidden = true;
+}
+
+function startAssessmentEdit(assessmentId: number): void {
+  const assessment = data?.assessments.find((item) => Number(item.id) === assessmentId);
+  const form = appRoot.querySelector<HTMLFormElement>('form[data-action="assessment"]');
+  if (!assessment || !form) return;
+
+  const student = form.querySelector<HTMLSelectElement>('select[name="studentId"]');
+  const term = form.querySelector<HTMLSelectElement>('select[name="termId"]');
+  const objective = form.querySelector<HTMLSelectElement>('select[name="objectiveId"]');
+  if (!student || !term || !objective) return;
+  student.value = String(assessment.student_id);
+  term.value = String(assessment.term_id);
+  syncLinkedChoices(form);
+  objective.value = String(assessment.objective_id);
+  syncLinkedChoices(form);
+
+  const setValue = (name: string, value: string): void => {
+    const field = form.elements.namedItem(name);
+    if (field instanceof HTMLInputElement || field instanceof HTMLSelectElement) field.value = value;
+  };
+  setValue('assessmentId', String(assessment.id));
+  setValue('kind', assessment.kind);
+  setValue('title', assessment.title);
+  setValue('score', String(assessment.score));
+  setValue('maxScore', String(assessment.max_score));
+  setValue('assessedOn', String(assessment.assessed_on).slice(0, 10));
+
+  const includeAssessment = form.querySelector<HTMLInputElement>('[data-toggle-assessment]');
+  const assessmentFields = form.querySelector<HTMLFieldSetElement>('[data-assessment-fields]');
+  if (includeAssessment) includeAssessment.checked = true;
+  if (assessmentFields) assessmentFields.disabled = false;
+  editingAssessmentId = assessment.id;
+  const submit = form.querySelector<HTMLButtonElement>('[data-assessment-submit]');
+  const cancel = form.querySelector<HTMLButtonElement>('[data-cancel-assessment-edit]');
+  const status = form.querySelector<HTMLElement>('[data-assessment-editing-status]');
+  if (submit) submit.textContent = 'Perbarui asesmen & narasi';
+  if (cancel) cancel.hidden = false;
+  if (status) {
+    status.textContent = `Mode update: ${assessment.title} · ${assessment.score} / ${assessment.max_score}.`;
+    status.hidden = false;
+  }
+  updateAssessmentRecords(form);
+  form.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
 appRoot.addEventListener('click', async (event) => {
   const target = event.target;
   if (!(target instanceof HTMLElement)) return;
+  const assessmentEditButton = target.closest<HTMLButtonElement>('[data-edit-assessment]');
+  if (assessmentEditButton) {
+    startAssessmentEdit(Number(assessmentEditButton.dataset.editAssessment));
+    return;
+  }
+  if (target.closest('[data-cancel-assessment-edit]')) {
+    const form = target.closest<HTMLFormElement>('form[data-action="assessment"]');
+    if (form) {
+      form.reset();
+      leaveAssessmentEdit(form);
+      const includeAssessment = form.querySelector<HTMLInputElement>('[data-toggle-assessment]');
+      const assessmentFields = form.querySelector<HTMLFieldSetElement>('[data-assessment-fields]');
+      if (assessmentFields) assessmentFields.disabled = !includeAssessment?.checked;
+      syncLinkedChoices(form);
+      updateAssessmentRecords(form);
+    }
+    return;
+  }
   if (target.closest('[data-toggle-bulk-note]')) {
     bulkNotesOpen = !bulkNotesOpen;
     renderApp();
@@ -1287,7 +1436,12 @@ appRoot.addEventListener('change', async (event) => {
     const fields = form?.querySelector<HTMLFieldSetElement>('[data-assessment-fields]');
     if (fields) fields.disabled = !target.checked;
     const submit = form?.querySelector<HTMLButtonElement>('[data-assessment-submit]');
-    if (submit) submit.textContent = target.checked ? 'Simpan asesmen & narasi' : 'Simpan narasi saja';
+    const isEditing = Boolean(form?.querySelector<HTMLInputElement>('input[name="assessmentId"]')?.value);
+    if (submit) {
+      submit.textContent = target.checked
+        ? isEditing ? 'Perbarui asesmen & narasi' : 'Simpan asesmen & narasi'
+        : isEditing ? 'Perbarui narasi saja' : 'Simpan narasi saja';
+    }
     return;
   }
   if (target instanceof HTMLSelectElement && target.id === 'homeroom-class-select') {
@@ -1326,7 +1480,24 @@ appRoot.addEventListener('change', async (event) => {
   if (target instanceof HTMLSelectElement && ['studentId', 'termId', 'objectiveId'].includes(target.name)) {
     const form = target.closest<HTMLFormElement>('form[data-action="assessment"]');
     if (form) {
+      const wasEditing = Boolean(
+        form.querySelector<HTMLInputElement>('input[name="assessmentId"]')?.value
+      );
+      leaveAssessmentEdit(form);
+      if (wasEditing) {
+        const title = form.querySelector<HTMLInputElement>('input[name="title"]');
+        const score = form.querySelector<HTMLInputElement>('input[name="score"]');
+        const maxScore = form.querySelector<HTMLInputElement>('input[name="maxScore"]');
+        const assessedOn = form.querySelector<HTMLInputElement>('input[name="assessedOn"]');
+        const kind = form.querySelector<HTMLSelectElement>('select[name="kind"]');
+        if (title) title.value = '';
+        if (score) score.value = '';
+        if (maxScore) maxScore.value = '100';
+        if (assessedOn) assessedOn.value = new Date().toISOString().slice(0, 10);
+        if (kind) kind.value = 'formative';
+      }
       syncLinkedChoices(form);
+      updateAssessmentRecords(form);
       return;
     }
   }
