@@ -628,7 +628,7 @@ function renderAssessments(): string {
         <div class="field full"><label>Tujuan pembelajaran</label><select name="objectiveId" required>${objectiveOptions.map((objective) => `<option value="${esc(objective.id)}" data-grade="${esc(objective.grade)}" data-phase="${esc(objective.phase)}" data-subject-id="${esc(objective.subject_id)}">${esc(objective.subject_name)} · ${esc(objective.code || 'TP')} · K${esc(objective.grade)}</option>`).join('')}</select></div>
         <div class="field full"><label class="check-option"><input name="includeAssessment" type="checkbox" value="true" checked data-toggle-assessment /><span>Catat nilai asesmen juga</span></label></div>
         <fieldset class="assessment-fields" data-assessment-fields><legend>Data asesmen</legend><div class="form-grid">
-          <div class="field"><label>Jenis</label><select name="kind" required><option value="formative">Formatif</option><option value="summative">Sumatif</option></select></div>
+          <div class="field"><label>Jenis</label><select name="kind" required><option value="summative" selected>Sumatif</option><option value="formative">Formatif</option></select></div>
           <div class="field"><label>Nama asesmen</label><input name="title" required /></div>
           <div class="field"><label>Nilai</label><input name="score" type="number" min="0" step="0.1" required /></div>
           <div class="field"><label>Nilai maksimal</label><input name="maxScore" type="number" min="0.1" step="0.1" value="100" required /></div>
@@ -636,7 +636,7 @@ function renderAssessments(): string {
         </div></fieldset>
         <div class="field"><label>Narasi capaian (opsional)</label><textarea name="narrative" maxlength="2000" rows="4" placeholder="Jelaskan kekuatan dan hal yang dapat ditingkatkan secara spesifik."></textarea></div>
       </div>
-      <p class="hint">Matikan centang nilai asesmen untuk menyimpan narasi saja. Saat mengedit asesmen, narasi kosong tidak mengubah narasi yang sudah tersimpan. Menyimpan ulang narasi akan menghapus tanda tinjauan agar diperiksa kembali.</p>
+      <p class="hint">Nilai asesmen yang sudah tersimpan ditampilkan terkunci; gunakan tombol Update pada rekap TP untuk mengoreksinya. Matikan centang nilai asesmen untuk menyimpan narasi saja. Saat mengedit asesmen, narasi kosong tidak mengubah narasi yang sudah tersimpan. Menyimpan ulang narasi akan menghapus tanda tinjauan agar diperiksa kembali.</p>
       <div class="actions"><button class="button primary" type="submit" data-assessment-submit ${students.length && objectiveOptions.length && termOptions.length ? '' : 'disabled'}>Simpan asesmen & narasi</button><button class="button secondary" type="button" data-cancel-assessment-edit hidden>Batal mengedit</button></div>
       <p class="hint" data-assessment-editing-status hidden></p>
       <div data-assessment-records></div></form></article>` : `<div class="callout warning">Pencatatan asesmen dan peninjauan narasi hanya tersedia bagi akun guru mata pelajaran.</div>`}
@@ -1256,6 +1256,40 @@ function updateAssessmentRecords(form: HTMLFormElement): void {
   const includeAssessment = form.querySelector<HTMLInputElement>('[data-toggle-assessment]');
   const submit = form.querySelector<HTMLButtonElement>('[data-assessment-submit]');
   const editingId = Number(form.querySelector<HTMLInputElement>('input[name="assessmentId"]')?.value);
+  const assessmentFields = form.querySelector<HTMLFieldSetElement>('[data-assessment-fields]');
+  const isEditing = Boolean(editingId);
+  const fieldValue = (name: string): HTMLInputElement | HTMLSelectElement | null => {
+    const field = form.elements.namedItem(name);
+    return field instanceof HTMLInputElement || field instanceof HTMLSelectElement ? field : null;
+  };
+  if (!isEditing) {
+    if (objectiveAssessment) {
+      const kind = fieldValue('kind');
+      const title = fieldValue('title');
+      const score = fieldValue('score');
+      const maxScore = fieldValue('maxScore');
+      const assessedOn = fieldValue('assessedOn');
+      if (kind) kind.value = objectiveAssessment.kind;
+      if (title) title.value = objectiveAssessment.title;
+      if (score) score.value = String(objectiveAssessment.score);
+      if (maxScore) maxScore.value = String(objectiveAssessment.max_score);
+      if (assessedOn) assessedOn.value = String(objectiveAssessment.assessed_on).slice(0, 10);
+    } else {
+      const kind = fieldValue('kind');
+      const title = fieldValue('title');
+      const score = fieldValue('score');
+      const maxScore = fieldValue('maxScore');
+      const assessedOn = fieldValue('assessedOn');
+      if (kind) kind.value = 'summative';
+      if (title) title.value = '';
+      if (score) score.value = '';
+      if (maxScore) maxScore.value = '100';
+      if (assessedOn) assessedOn.value = new Date().toISOString().slice(0, 10);
+    }
+    if (assessmentFields) {
+      assessmentFields.disabled = Boolean(objectiveAssessment || !includeAssessment?.checked);
+    }
+  }
   const duplicateEntry = Boolean(
     objectiveAssessment &&
     Number(objectiveAssessment.student_id) === studentId &&
@@ -1580,7 +1614,7 @@ appRoot.addEventListener('change', async (event) => {
         if (score) score.value = '';
         if (maxScore) maxScore.value = '100';
         if (assessedOn) assessedOn.value = new Date().toISOString().slice(0, 10);
-        if (kind) kind.value = 'formative';
+        if (kind) kind.value = 'summative';
       }
       syncLinkedChoices(form);
       updateAssessmentRecords(form);
