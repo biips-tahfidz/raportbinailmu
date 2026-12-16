@@ -1230,10 +1230,14 @@ function updateAssessmentRecords(form: HTMLFormElement): void {
   const container = form.querySelector<HTMLElement>('[data-assessment-records]');
   const studentId = Number(form.querySelector<HTMLSelectElement>('select[name="studentId"]')?.value);
   const termId = Number(form.querySelector<HTMLSelectElement>('select[name="termId"]')?.value);
-  const subjectId = Number(
-    form.querySelector<HTMLSelectElement>('select[name="objectiveId"]')?.selectedOptions[0]?.dataset.subjectId
-  );
-  if (!container || !data || !studentId || !termId || !subjectId) return;
+  const objectiveSelect = form.querySelector<HTMLSelectElement>('select[name="objectiveId"]');
+  const selectedObjective = objectiveSelect?.selectedOptions[0];
+  const subjectId = Number(selectedObjective?.dataset.subjectId);
+  const student = data?.students.find((item) => Number(item.id) === studentId);
+  if (!container || !data || !student || !termId || !subjectId || !selectedObjective || selectedObjective.disabled) {
+    if (container) container.innerHTML = '';
+    return;
+  }
 
   const assessments = data.assessments.filter((item) =>
     Number(item.student_id) === studentId &&
@@ -1243,6 +1247,8 @@ function updateAssessmentRecords(form: HTMLFormElement): void {
   const objectiveId = Number(
     form.querySelector<HTMLSelectElement>('select[name="objectiveId"]')?.value
   );
+  const selectedObjectiveData = data.objectives.find((item) => Number(item.id) === objectiveId);
+  const subject = data.subjects.find((item) => Number(item.id) === subjectId);
   const objectiveAssessment = assessments.find((item) =>
     Number(item.objective_id) === objectiveId
   );
@@ -1250,34 +1256,52 @@ function updateAssessmentRecords(form: HTMLFormElement): void {
   const includeAssessment = form.querySelector<HTMLInputElement>('[data-toggle-assessment]');
   const submit = form.querySelector<HTMLButtonElement>('[data-assessment-submit]');
   const editingId = Number(form.querySelector<HTMLInputElement>('input[name="assessmentId"]')?.value);
-  const duplicateEntry = Boolean(objectiveAssessment && includeAssessment?.checked && !editingId);
-  const records = form.querySelector<HTMLElement>('[data-assessment-records]');
+  const duplicateEntry = Boolean(
+    objectiveAssessment &&
+    Number(objectiveAssessment.student_id) === studentId &&
+    Number(objectiveAssessment.term_id) === termId &&
+    Number(objectiveAssessment.objective_id) === objectiveId &&
+    includeAssessment?.checked &&
+    !editingId
+  );
   const duplicateNotice = duplicateEntry && dismissedAssessmentNoticeKey !== noticeKey
-    ? `<div class="callout warning">Nilai untuk TP ini sudah diinput (${esc(objectiveAssessment?.score)} / ${esc(objectiveAssessment?.max_score)}). Pilih <strong>Update</strong> pada nilai yang tercatat untuk mengoreksinya.</div>`
+    ? `<div class="callout warning"><strong>${esc(student.name)}</strong> sudah memiliki nilai untuk mapel <strong>${esc(subject?.name)}</strong>, TP <strong>${esc(selectedObjectiveData?.code || 'TP')}</strong>: ${esc(selectedObjectiveData?.description)} (${esc(objectiveAssessment?.score)} / ${esc(objectiveAssessment?.max_score)}). Gunakan tombol <strong>Update</strong> pada baris TP ini untuk mengoreksinya.</div>`
     : '';
+  const applicableObjectives = data.objectives.filter((item) =>
+    Number(item.subject_id) === subjectId &&
+    Number(item.grade) === Number(student.grade) &&
+    String(item.phase) === String(student.phase) &&
+    (!hasRole('subject_teacher') ||
+      hasRole('principal') ||
+      data!.teacherAssignments.some((assignment) =>
+        assignment.classId === Number(student.class_id) &&
+        assignment.subjectId === subjectId
+      ))
+  );
   const narrative = data.narratives.find((item) =>
     Number(item.student_id) === studentId &&
     Number(item.term_id) === termId &&
     Number(item.subject_id) === subjectId
   );
-  const narrativeStatus = narrative
-    ? `Narasi tersimpan${narrative.reviewed_at ? ' dan sudah ditinjau' : ', belum ditinjau'}.`
-    : 'Belum ada narasi tersimpan untuk pilihan ini.';
 
   container.innerHTML = `
     <hr class="divider" />
-    <h4 class="section-title">Nilai tersimpan untuk siswa dan mapel ini</h4>
+    <h4 class="section-title">Rekap nilai TP — ${esc(student.name)} · ${esc(subject?.name)}</h4>
     ${duplicateNotice}
-    <p class="hint">${esc(narrativeStatus)}</p>
-    ${assessments.length ? `<div class="table-wrap"><table><thead><tr><th>Tanggal</th><th>Tujuan pembelajaran</th><th>Asesmen</th><th>Nilai</th><th>Aksi</th></tr></thead><tbody>
-      ${assessments.map((item) => `<tr>
-        <td>${esc(String(item.assessed_on).slice(0, 10))}</td>
-        <td>${esc(item.objective_code || 'TP')}</td>
-        <td>${item.kind === 'formative' ? 'Formatif' : 'Sumatif'}<div class="hint">${esc(item.title)}</div></td>
-        <td>${esc(item.score)} / ${esc(item.max_score)}</td>
-        <td><button class="button secondary small" type="button" data-edit-assessment="${esc(item.id)}">Update</button></td>
-      </tr>`).join('')}
-    </tbody></table></div>` : empty('Belum ada nilai asesmen tersimpan untuk pilihan ini.')}`;
+    ${!narrative ? '<div class="callout warning">Belum ada narasi capaian untuk siswa, mapel, dan periode ini.</div>' : ''}
+    ${applicableObjectives.length ? `<div class="table-wrap"><table><thead><tr><th>Siswa</th><th>Tujuan pembelajaran</th><th>Nilai asesmen</th><th>Narasi capaian mapel</th></tr></thead><tbody>
+      ${applicableObjectives.map((objective, index) => {
+        const saved = assessments.find((item) => Number(item.objective_id) === Number(objective.id));
+        return `<tr>
+          ${index === 0 ? `<td rowspan="${applicableObjectives.length}">${esc(student.name)}</td>` : ''}
+          <td><strong>${esc(objective.code || 'TP')}</strong><div class="hint">${esc(objective.description)}</div></td>
+          <td>${saved
+            ? `<strong>${esc(saved.score)} / ${esc(saved.max_score)}</strong><div class="hint">${saved.kind === 'formative' ? 'Formatif' : 'Sumatif'} · ${esc(saved.title)}</div><button class="button secondary small" type="button" data-edit-assessment="${esc(saved.id)}">Update</button>`
+            : '<span class="badge warn">Belum diinput</span>'}</td>
+          ${index === 0 ? `<td rowspan="${applicableObjectives.length}">${narrative ? `<span class="badge ${narrative.reviewed_at ? 'good' : 'warn'}">${narrative.reviewed_at ? 'Ditinjau' : 'Belum ditinjau'}</span><p>${esc(narrative.content)}</p>` : '<span class="hint">Belum diisi</span>'}</td>` : ''}
+        </tr>`;
+      }).join('')}
+    </tbody></table></div>` : empty('Belum ada TP untuk mata pelajaran dan kelas siswa ini.')}`;
   if (submit) {
     submit.disabled = duplicateEntry ||
       !studentId ||
