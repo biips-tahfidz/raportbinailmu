@@ -1723,6 +1723,18 @@ app.post(
     const assessmentId = await transaction(async (client) => {
       let id: number | null = null;
       if (includeAssessment) {
+        await client.query('SELECT id FROM students WHERE id = $1 FOR UPDATE', [studentId]);
+        const existingAssessment = await client.query(
+          `SELECT id FROM assessments
+           WHERE student_id = $1 AND objective_id = $2 AND term_id = $3
+           LIMIT 1`,
+          [studentId, objectiveId, termId]
+        );
+        if (existingAssessment.rows.length) {
+          throw new Error(
+            'Nilai untuk TP ini sudah diinput. Pilih Update pada nilai yang tercatat untuk mengoreksi nilai.'
+          );
+        }
         const result = await client.query<{ id: number }>(
           `INSERT INTO assessments
            (student_id, objective_id, term_id, kind, title, score, max_score, assessed_on, created_by)

@@ -1206,6 +1206,20 @@ function updateAssessmentRecords(form: HTMLFormElement): void {
     Number(item.term_id) === termId &&
     Number(item.subject_id) === subjectId
   );
+  const objectiveId = Number(
+    form.querySelector<HTMLSelectElement>('select[name="objectiveId"]')?.value
+  );
+  const objectiveAssessment = assessments.find((item) =>
+    Number(item.objective_id) === objectiveId
+  );
+  const includeAssessment = form.querySelector<HTMLInputElement>('[data-toggle-assessment]');
+  const submit = form.querySelector<HTMLButtonElement>('[data-assessment-submit]');
+  const editingId = Number(form.querySelector<HTMLInputElement>('input[name="assessmentId"]')?.value);
+  const duplicateEntry = Boolean(objectiveAssessment && includeAssessment?.checked && !editingId);
+  const records = form.querySelector<HTMLElement>('[data-assessment-records]');
+  const duplicateNotice = duplicateEntry
+    ? `<div class="callout warning">Nilai untuk TP ini sudah diinput (${esc(objectiveAssessment?.score)} / ${esc(objectiveAssessment?.max_score)}). Pilih <strong>Update</strong> pada nilai yang tercatat untuk mengoreksinya.</div>`
+    : '';
   const narrative = data.narratives.find((item) =>
     Number(item.student_id) === studentId &&
     Number(item.term_id) === termId &&
@@ -1218,6 +1232,7 @@ function updateAssessmentRecords(form: HTMLFormElement): void {
   container.innerHTML = `
     <hr class="divider" />
     <h4 class="section-title">Nilai tersimpan untuk siswa dan mapel ini</h4>
+    ${duplicateNotice}
     <p class="hint">${esc(narrativeStatus)}</p>
     ${assessments.length ? `<div class="table-wrap"><table><thead><tr><th>Tanggal</th><th>Tujuan pembelajaran</th><th>Asesmen</th><th>Nilai</th><th>Aksi</th></tr></thead><tbody>
       ${assessments.map((item) => `<tr>
@@ -1228,6 +1243,13 @@ function updateAssessmentRecords(form: HTMLFormElement): void {
         <td><button class="button secondary small" type="button" data-edit-assessment="${esc(item.id)}">Update</button></td>
       </tr>`).join('')}
     </tbody></table></div>` : empty('Belum ada nilai asesmen tersimpan untuk pilihan ini.')}`;
+  if (submit) {
+    submit.disabled = duplicateEntry ||
+      !studentId ||
+      !termId ||
+      !objectiveId ||
+      Boolean(form.querySelector<HTMLSelectElement>('select[name="objectiveId"]')?.selectedOptions[0]?.disabled);
+  }
 }
 
 function leaveAssessmentEdit(form: HTMLFormElement): void {
@@ -1442,6 +1464,7 @@ appRoot.addEventListener('change', async (event) => {
         ? isEditing ? 'Perbarui asesmen & narasi' : 'Simpan asesmen & narasi'
         : isEditing ? 'Perbarui narasi saja' : 'Simpan narasi saja';
     }
+    if (form) updateAssessmentRecords(form);
     return;
   }
   if (target instanceof HTMLSelectElement && target.id === 'homeroom-class-select') {
