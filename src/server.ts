@@ -712,6 +712,22 @@ app.get(
          ORDER BY narratives.updated_at DESC`,
         ...(restrictToTeachingAssignments ? [user.id] : [])
       );
+    const assessments = hasRole(user.roles, 'subject_teacher')
+      ? await many(
+          `SELECT assessments.id, assessments.student_id, assessments.objective_id,
+                  assessments.term_id, assessments.kind, assessments.title, assessments.score,
+                  assessments.max_score, assessments.assessed_on,
+                  learning_objectives.subject_id, learning_objectives.code AS objective_code,
+                  subjects.name AS subject_name
+           FROM assessments
+           JOIN students ON students.id = assessments.student_id
+           JOIN learning_objectives ON learning_objectives.id = assessments.objective_id
+           JOIN subjects ON subjects.id = learning_objectives.subject_id
+           ${restrictToTeachingAssignments ? 'WHERE EXISTS (SELECT 1 FROM teacher_assignments WHERE user_id = ? AND class_id = students.class_id AND subject_id = subjects.id)' : ''}
+           ORDER BY assessments.assessed_on DESC, assessments.id DESC`,
+          ...(restrictToTeachingAssignments ? [user.id] : [])
+        )
+      : [];
     const settings = await one(
       `SELECT name, logo_url, city, principal_name, npsn, address, postal_code,
               village, district, regency, province, website, email
@@ -778,6 +794,7 @@ app.get(
       objectives,
       terms,
       rules,
+      assessments,
       narratives,
       settings,
       users,
@@ -1738,6 +1755,116 @@ app.post(
       );
     }
     res.status(201).json({ ok: true });
+  })
+);
+
+app.put(
+  '/api/assessments/:id',
+  requireAuth,
+  requireRole('subject_teacher'),
+  route(async (req, res) => {
+    const assessmentId = requireId(req.params.id, 'Asesmen');
+    const studentId = requireId(req.body.studentId, 'Siswa');
+    const objectiveId = requireId(req.body.objectiveId, 'Tujuan pembelajaran');
+    const termId = requireId(req.body.termId, 'Periode');
+    const includeAssessment =
+      req.body.includeAssessment === undefined ||
+      req.body.includeAssessment === true ||
+      req.body.includeAssessment === 'true';
+    const narrative = optionalText(req.body.narrative, 'Narasi capaian', 2000);
+    if (!includeAssessment && !narrative) {
+      throw new Error('Isi narasi atau aktifkan pencatatan asesmen.');
+    }
+
+    let kind: AssessmentKind | undefined;
+    let title: string | undefined;
+    let score: number | undefined;
+    let maxScore: number | undefined;
+    let assessedOn: string | undefined;
+    if (includeAssessment) {
+      kind = req.body.kind as AssessmentKind;
+      title = requireText(req.body.title, 'Nama penilaian', 150);
+      score = Number(req.body.score);
+      maxScore = Number(req.body.maxScore);
+      assessedOn = safeDate(req.body.assessedOn, 'Tanggal penilaian');
+      if (!['formative', 'summative'].includes(kind)) {
+        throw new Error('Jenis penilaian tidak valid.');
+      }
+      if (
+        req.body.score == null || req.body.score === '' ||
+        req.body.maxScore == null || req.body.maxScore === '' ||
+        !Number.isFinite(score) || !Number.isFinite(maxScore) ||
+        score < 0 || score > maxScore
+      ) {
+        throw new Error('Nilai harus berada di antara 0 dan nilai maksimal.');
+      }
+    }
+
+    const existing = await one<{
+      student_id: number;
+      objective_id: number;
+      term_id: number;
+    }>(
+      'SELECT student_id, objective_id, term_id FROM assessments WHERE id = ?',
+      assessmentId
+    );
+    if (!existing) throw new Error('Asesmen tidak ditemukan.');
+    if (
+      existing.student_id !== studentId ||
+      existing.objective_id !== objectiveId ||
+      existing.term_id !== termId
+    ) {
+      throw new Error('Asesmen tidak sesuai dengan siswa, TP, atau periode yang dipilih.');
+    }
+    const relationship = await one<{ class_id: number; subject_id: number }>(
+      `SELECT students.class_id, learning_objectives.subject_id
+       FROM students
+       JOIN classes ON classes.id = students.class_id
+       JOIN learning_objectives ON learning_objectives.id = ?
+       JOIN subjects ON subjects.id = learning_objectives.subject_id
+       WHERE students.id = ? AND classes.grade = subjects.grade AND classes.phase = subjects.phase`,
+      objectiveId,
+      studentId
+    );
+    if (!relationship) throw new Error('TP dan siswa harus berasal dari kelas/fase yang sama.');
+    await assertTeachingAssignment(req.user!, relationship.class_id, relationship.subject_id);
+    if (!(await one('SELECT id FROM academic_terms WHERE id = ?', termId))) {
+      throw new Error('Periode tidak ditemukan.');
+    }
+    await assertReportDraft(studentId, termId);
+
+    await transaction(async (client) => {
+      if (includeAssessment) {
+        await client.query(
+          `UPDATE assessments
+           SET kind = $1, title = $2, score = $3, max_score = $4, assessed_on = $5
+           WHERE id = $6`,
+          [kind, title, score, maxScore, assessedOn, assessmentId]
+        );
+      }
+      if (narrative) {
+        await client.query(
+          `INSERT INTO narratives (student_id, subject_id, term_id, content, reviewed_by, reviewed_at)
+           VALUES ($1, $2, $3, $4, NULL, NULL)
+           ON CONFLICT(student_id, subject_id, term_id) DO UPDATE SET
+             content = excluded.content, reviewed_by = NULL, reviewed_at = NULL,
+             updated_at = CURRENT_TIMESTAMP`,
+          [studentId, relationship.subject_id, termId, narrative]
+        );
+      }
+    });
+    if (includeAssessment) {
+      await audit(req.user!.id, 'update_assessment', 'assessment', assessmentId);
+    }
+    if (narrative) {
+      await audit(
+        req.user!.id,
+        'save_narrative',
+        'narrative',
+        `${studentId}:${relationship.subject_id}:${termId}`
+      );
+    }
+    res.json({ ok: true });
   })
 );
 
