@@ -165,6 +165,7 @@ let homeroomClassId = '';
 let editingHomeroomNoteId: number | null = null;
 let editingExtracurricularId: number | null = null;
 let editingAssessmentId: number | null = null;
+let dismissedAssessmentNoticeKey: string | null = null;
 let bulkNotesOpen = false;
 let toastTimer = 0;
 let editing: { type: string; id: number } | null = null;
@@ -956,7 +957,25 @@ async function handleSubmit(form: HTMLFormElement): Promise<void> {
     }
     activeTermId = String(fields.termId);
     editingAssessmentId = null;
+    if (assessmentId && includeAssessment) {
+      dismissedAssessmentNoticeKey =
+        `${payload.studentId}:${payload.termId}:${payload.objectiveId}`;
+    }
     await refresh();
+    if (assessmentId && includeAssessment) {
+      const form = appRoot.querySelector<HTMLFormElement>('form[data-action="assessment"]');
+      const student = form?.querySelector<HTMLSelectElement>('select[name="studentId"]');
+      const term = form?.querySelector<HTMLSelectElement>('select[name="termId"]');
+      const objective = form?.querySelector<HTMLSelectElement>('select[name="objectiveId"]');
+      if (form && student && term && objective) {
+        student.value = String(payload.studentId);
+        term.value = String(payload.termId);
+        syncLinkedChoices(form);
+        objective.value = String(payload.objectiveId);
+        syncLinkedChoices(form);
+        updateAssessmentRecords(form);
+      }
+    }
     showToast(assessmentId
       ? includeAssessment
         ? 'Asesmen dan narasi berhasil diperbarui.'
@@ -1212,12 +1231,13 @@ function updateAssessmentRecords(form: HTMLFormElement): void {
   const objectiveAssessment = assessments.find((item) =>
     Number(item.objective_id) === objectiveId
   );
+  const noticeKey = `${studentId}:${termId}:${objectiveId}`;
   const includeAssessment = form.querySelector<HTMLInputElement>('[data-toggle-assessment]');
   const submit = form.querySelector<HTMLButtonElement>('[data-assessment-submit]');
   const editingId = Number(form.querySelector<HTMLInputElement>('input[name="assessmentId"]')?.value);
   const duplicateEntry = Boolean(objectiveAssessment && includeAssessment?.checked && !editingId);
   const records = form.querySelector<HTMLElement>('[data-assessment-records]');
-  const duplicateNotice = duplicateEntry
+  const duplicateNotice = duplicateEntry && dismissedAssessmentNoticeKey !== noticeKey
     ? `<div class="callout warning">Nilai untuk TP ini sudah diinput (${esc(objectiveAssessment?.score)} / ${esc(objectiveAssessment?.max_score)}). Pilih <strong>Update</strong> pada nilai yang tercatat untuk mengoreksinya.</div>`
     : '';
   const narrative = data.narratives.find((item) =>
@@ -1507,6 +1527,10 @@ appRoot.addEventListener('change', async (event) => {
         form.querySelector<HTMLInputElement>('input[name="assessmentId"]')?.value
       );
       leaveAssessmentEdit(form);
+      const currentKey = `${form.querySelector<HTMLSelectElement>('select[name="studentId"]')?.value}:${form.querySelector<HTMLSelectElement>('select[name="termId"]')?.value}:${form.querySelector<HTMLSelectElement>('select[name="objectiveId"]')?.value}`;
+      if (dismissedAssessmentNoticeKey && dismissedAssessmentNoticeKey !== currentKey) {
+        dismissedAssessmentNoticeKey = null;
+      }
       if (wasEditing) {
         const title = form.querySelector<HTMLInputElement>('input[name="title"]');
         const score = form.querySelector<HTMLInputElement>('input[name="score"]');
