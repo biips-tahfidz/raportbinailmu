@@ -614,18 +614,39 @@ function renderAssessments(): string {
   if (!data) return '';
   const teacher = hasRole('subject_teacher');
   const restrictToAssignments = hasRole('subject_teacher') && !hasRole('principal');
-  const assignedClassIds = new Set(data.teacherAssignments.map((assignment) => assignment.classId));
+  const teacherAssignments = data.teacherAssignments;
+  const assignedClassIds = new Set(teacherAssignments.map((assignment) => assignment.classId));
   const students = data.students.filter((student) =>
     !restrictToAssignments || assignedClassIds.has(Number(student.class_id))
+  );
+  const classes = data.classes.filter((room) =>
+    !restrictToAssignments || assignedClassIds.has(Number(room.id))
+  );
+  const initialStudent = students[0];
+  const initialClass = classes.find((room) =>
+    Number(room.id) === Number(initialStudent?.class_id)
+  ) ?? classes[0];
+  const initialSubject = data.subjects.find((subject) =>
+    Number(subject.grade) === Number(initialClass?.grade) &&
+    String(subject.phase) === String(initialClass?.phase) &&
+    (!restrictToAssignments || teacherAssignments.some((assignment) =>
+      assignment.classId === Number(initialClass?.id) &&
+      assignment.subjectId === Number(subject.id)
+    ))
+  );
+  const initialObjective = data.objectives.find((objective) =>
+    Number(objective.subject_id) === Number(initialSubject?.id)
   );
   const termOptions = data.terms;
   const objectiveOptions = data.objectives;
   return `
     ${pageHead('Guru mata pelajaran', 'Asesmen dan narasi', 'Catat nilai dan narasi capaian dalam satu alur, lalu tinjau narasi sebelum rapor wali kelas.', termSelect())}
     ${teacher ? `<article class="card"><h3 class="section-title">Catatan asesmen & capaian</h3><form class="stack" data-action="assessment"><input type="hidden" name="assessmentId" value="" /><div class="form-grid">
-        <div class="field"><label>Siswa</label><select name="studentId" required>${students.map((student) => `<option value="${esc(student.id)}" data-grade="${esc(student.grade)}" data-phase="${esc(student.phase)}" data-class-id="${esc(student.class_id)}">${esc(student.name)} · ${esc(student.class_name)}</option>`).join('')}</select></div>
+        <div class="field"><label>Kelas</label><select name="classId" required>${classes.map((room) => `<option value="${esc(room.id)}" data-grade="${esc(room.grade)}" data-phase="${esc(room.phase)}" ${Number(room.id) === Number(initialClass?.id) ? 'selected' : ''}>${esc(room.name)} · Kelas ${esc(room.grade)}</option>`).join('')}</select></div>
+        <div class="field"><label>Mata pelajaran</label><select name="subjectId" required>${data.subjects.map((subject) => `<option value="${esc(subject.id)}" data-grade="${esc(subject.grade)}" data-phase="${esc(subject.phase)}" ${Number(subject.id) === Number(initialSubject?.id) ? 'selected' : ''}>${esc(subject.name)} · K${esc(subject.grade)}</option>`).join('')}</select></div>
+        <div class="field"><label>Siswa</label><select name="studentId" required>${students.map((student) => `<option value="${esc(student.id)}" data-grade="${esc(student.grade)}" data-phase="${esc(student.phase)}" data-class-id="${esc(student.class_id)}" ${Number(student.id) === Number(initialStudent?.id) ? 'selected' : ''}>${esc(student.name)} · ${esc(student.class_name)}</option>`).join('')}</select></div>
         <div class="field"><label>Periode</label><select name="termId" required>${termOptions.map((term) => `<option value="${esc(term.id)}" ${String(term.id) === activeTermId ? 'selected' : ''}>${esc(term.academic_year)} · S${esc(term.semester)}</option>`).join('')}</select></div>
-        <div class="field full"><label>Tujuan pembelajaran</label><select name="objectiveId" required>${objectiveOptions.map((objective) => `<option value="${esc(objective.id)}" data-grade="${esc(objective.grade)}" data-phase="${esc(objective.phase)}" data-subject-id="${esc(objective.subject_id)}">${esc(objective.subject_name)} · ${esc(objective.code || 'TP')} · K${esc(objective.grade)}</option>`).join('')}</select></div>
+        <div class="field full"><label>Tujuan pembelajaran</label><select name="objectiveId" required>${objectiveOptions.map((objective) => `<option value="${esc(objective.id)}" data-grade="${esc(objective.grade)}" data-phase="${esc(objective.phase)}" data-subject-id="${esc(objective.subject_id)}" ${Number(objective.id) === Number(initialObjective?.id) ? 'selected' : ''}>${esc(objective.code || 'TP')} · ${esc(objective.description)}</option>`).join('')}</select></div>
         <div class="field full"><label class="check-option"><input name="includeAssessment" type="checkbox" value="true" checked data-toggle-assessment /><span>Catat nilai asesmen juga</span></label></div>
         <fieldset class="assessment-fields" data-assessment-fields><legend>Data asesmen</legend><div class="form-grid">
           <div class="field"><label>Jenis</label><select name="kind" required><option value="summative" selected>Sumatif</option><option value="formative">Formatif</option></select></div>
@@ -1192,33 +1213,62 @@ async function handleDelete(button: HTMLButtonElement): Promise<void> {
 }
 
 function syncLinkedChoices(form: HTMLFormElement): void {
+  const classSelect = form.querySelector<HTMLSelectElement>('select[name="classId"]');
+  const subjectSelect = form.querySelector<HTMLSelectElement>('select[name="subjectId"]');
   const student = form.querySelector<HTMLSelectElement>('select[name="studentId"]');
-  const linked = form.querySelector<HTMLSelectElement>('select[name="objectiveId"]');
-  const selected = student?.selectedOptions[0];
-  if (!student || !linked || !selected) return;
-  const classId = Number(selected.dataset.classId);
+  const objectiveSelect = form.querySelector<HTMLSelectElement>('select[name="objectiveId"]');
+  const selectedClass = classSelect?.selectedOptions[0];
+  if (!classSelect || !subjectSelect || !student || !objectiveSelect || !selectedClass || !data) return;
+
+  const classId = Number(classSelect.value);
   const restrictToAssignments = hasRole('subject_teacher') && !hasRole('principal');
-  for (const option of linked.options) {
-    const subjectId = Number(option.dataset.subjectId ?? option.value);
+  const setOptions = (
+    select: HTMLSelectElement,
+    isAvailable: (option: HTMLOptionElement) => boolean
+  ): void => {
+    for (const option of select.options) {
+      const available = isAvailable(option);
+      option.hidden = !available;
+      option.disabled = !available;
+    }
+    if (select.selectedOptions[0]?.disabled) {
+      const firstAvailable = [...select.options].find((option) => !option.disabled);
+      if (firstAvailable) firstAvailable.selected = true;
+      else select.value = '';
+    }
+  };
+  setOptions(subjectSelect, (option) => {
     const assigned = !restrictToAssignments ||
-      data?.teacherAssignments.some((assignment) =>
-        assignment.classId === classId && assignment.subjectId === subjectId
-      ) === true;
-    const matches =
-      option.dataset.grade === selected.dataset.grade &&
-      option.dataset.phase === selected.dataset.phase &&
+      data!.teacherAssignments.some((assignment) =>
+        assignment.classId === classId && assignment.subjectId === Number(option.value)
+      );
+    return Boolean(option.value) &&
+      option.dataset.grade === selectedClass.dataset.grade &&
+      option.dataset.phase === selectedClass.dataset.phase &&
       assigned;
-    option.hidden = !matches;
-    option.disabled = !matches;
-  }
-  if (linked.selectedOptions[0]?.disabled) {
-    const firstAvailable = [...linked.options].find((option) => !option.disabled);
-    if (firstAvailable) firstAvailable.selected = true;
-  }
-  const selectedSubjectId = Number(linked.selectedOptions[0]?.dataset.subjectId);
+  });
+
+  const subjectId = Number(subjectSelect.value);
+  setOptions(objectiveSelect, (option) =>
+    Boolean(option.value) &&
+    Number(option.dataset.subjectId) === subjectId &&
+    option.dataset.grade === selectedClass.dataset.grade &&
+    option.dataset.phase === selectedClass.dataset.phase
+  );
+  setOptions(student, (option) =>
+    Boolean(option.value) && Number(option.dataset.classId) === classId
+  );
+
+  const selectedStudent = student.selectedOptions[0];
+  const selectedObjective = objectiveSelect.selectedOptions[0];
+  const selectedSubjectId = Number(subjectSelect.value);
   const termId = Number(form.querySelector<HTMLSelectElement>('select[name="termId"]')?.value);
   const narrative = form.querySelector<HTMLTextAreaElement>('textarea[name="narrative"]');
-  const savedNarrative = data?.narratives.find((item) =>
+  if (!selectedStudent || !selectedObjective || selectedObjective.disabled) {
+    if (narrative) narrative.value = '';
+    return;
+  }
+  const savedNarrative = data.narratives.find((item) =>
     Number(item.student_id) === Number(student.value) &&
     Number(item.subject_id) === selectedSubjectId &&
     Number(item.term_id) === termId
@@ -1367,9 +1417,19 @@ function startAssessmentEdit(assessmentId: number): void {
   if (!assessment || !form) return;
 
   const student = form.querySelector<HTMLSelectElement>('select[name="studentId"]');
+  const classSelect = form.querySelector<HTMLSelectElement>('select[name="classId"]');
+  const subject = form.querySelector<HTMLSelectElement>('select[name="subjectId"]');
   const term = form.querySelector<HTMLSelectElement>('select[name="termId"]');
   const objective = form.querySelector<HTMLSelectElement>('select[name="objectiveId"]');
-  if (!student || !term || !objective) return;
+  if (!student || !classSelect || !subject || !term || !objective) return;
+  const assessmentStudent = data?.students.find((item) =>
+    Number(item.id) === assessment.student_id
+  );
+  if (!assessmentStudent) return;
+  classSelect.value = String(assessmentStudent.class_id);
+  syncLinkedChoices(form);
+  subject.value = String(assessment.subject_id);
+  syncLinkedChoices(form);
   student.value = String(assessment.student_id);
   term.value = String(assessment.term_id);
   syncLinkedChoices(form);
@@ -1593,7 +1653,8 @@ appRoot.addEventListener('change', async (event) => {
     if (content) content.value = report?.sections[sectionKey] ?? '';
     return;
   }
-  if (target instanceof HTMLSelectElement && ['studentId', 'termId', 'objectiveId'].includes(target.name)) {
+  if (target instanceof HTMLSelectElement &&
+      ['classId', 'subjectId', 'studentId', 'termId', 'objectiveId'].includes(target.name)) {
     const form = target.closest<HTMLFormElement>('form[data-action="assessment"]');
     if (form) {
       const wasEditing = Boolean(
