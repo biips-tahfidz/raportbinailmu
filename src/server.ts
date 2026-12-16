@@ -283,6 +283,18 @@ function requireId(value: unknown, label: string): number {
   return id;
 }
 
+function subjectCategory(value: unknown): 'general' | 'local_content' | 'school_specific' {
+  const category = value ?? 'general';
+  if (
+    category !== 'general' &&
+    category !== 'local_content' &&
+    category !== 'school_specific'
+  ) {
+    throw new Error('Kategori mata pelajaran tidak valid.');
+  }
+  return category;
+}
+
 function safeDate(value: unknown, label: string): string {
   if (typeof value !== 'string') throw new Error(`${label} tidak valid.`);
   return formatDate(value);
@@ -356,6 +368,7 @@ interface StudentRow {
 interface ReportSubject {
   subjectId: number;
   name: string;
+  category: 'general' | 'local_content' | 'school_specific';
   score: number | null;
   narrative: string | null;
   narrativeReviewed: boolean;
@@ -395,8 +408,12 @@ async function reportData(
   }>('SELECT id, academic_year, semester, starts_on, ends_on FROM academic_terms WHERE id = ?', termId);
   if (!student || !term) throw new Error('Siswa atau periode tidak ditemukan.');
 
-  const subjectRows = await many<{ id: number; name: string }>(
-    'SELECT id, name FROM subjects WHERE grade = ? AND phase = ? ORDER BY name',
+  const subjectRows = await many<{
+    id: number;
+    name: string;
+    category: ReportSubject['category'];
+  }>(
+    'SELECT id, name, category FROM subjects WHERE grade = ? AND phase = ? ORDER BY name',
     student.grade,
     student.phase
   );
@@ -447,6 +464,7 @@ async function reportData(
     return {
       subjectId: subject.id,
       name: subject.name,
+      category: subject.category,
       score: result.score,
       narrative: narrative?.content ?? null,
       narrativeReviewed: Boolean(narrative?.reviewed_at)
@@ -730,7 +748,7 @@ app.get(
       : [];
     const settings = await one(
       `SELECT name, logo_url, city, principal_name, npsn, address, postal_code,
-              village, district, regency, province, website, email
+              village, district, regency, province, website, email, kktp
        FROM school_settings WHERE id = 1`
     );
     const users =
@@ -965,10 +983,18 @@ app.post(
       'SELECT logo_url FROM school_settings WHERE id = 1'
     );
     const logoUrl = logoData ?? (clearLogo ? null : currentSettings?.logo_url ?? null);
+    const rawKktp = req.body.kktp;
+    const kktp = rawKktp == null || rawKktp === ''
+      ? null
+      : Number(rawKktp);
+    if (kktp !== null && (!Number.isInteger(kktp) || kktp < 0 || kktp > 100)) {
+      throw new Error('KKTP harus berupa bilangan bulat antara 0 dan 100.');
+    }
     await execute(
       `UPDATE school_settings SET
          name = ?, logo_url = ?, city = ?, principal_name = ?, npsn = ?, address = ?,
-         postal_code = ?, village = ?, district = ?, regency = ?, province = ?, website = ?, email = ?
+         postal_code = ?, village = ?, district = ?, regency = ?, province = ?, website = ?, email = ?,
+         kktp = ?
        WHERE id = 1`,
       optionalText(req.body.name, 'Nama sekolah', 250),
       logoUrl,
@@ -982,7 +1008,8 @@ app.post(
       optionalText(req.body.regency, 'Kabupaten/kota', 150),
       optionalText(req.body.province, 'Provinsi', 150),
       optionalText(req.body.website, 'Website', 250),
-      optionalText(req.body.email, 'E-mail', 250)
+      optionalText(req.body.email, 'E-mail', 250),
+      kktp
     );
     await audit(req.user!.id, 'update_school_identity', 'school_settings');
     res.json({ ok: true });
@@ -1385,6 +1412,7 @@ app.post(
     const name = requireText(req.body.name, 'Nama mata pelajaran');
     const grade = Number(req.body.grade);
     const phase = phaseForGrade(grade);
+    const category = subjectCategory(req.body.category);
     if (
       await one(
           `SELECT 1 FROM students JOIN classes ON classes.id = students.class_id
@@ -1397,10 +1425,11 @@ app.post(
       throw new Error('Mata pelajaran tidak dapat ditambah setelah rapor untuk kelas/fase ini mulai ditinjau.');
     }
     const result = await one<{ id: number }>(
-      'INSERT INTO subjects (name, grade, phase) VALUES (?, ?, ?) RETURNING id',
+      'INSERT INTO subjects (name, grade, phase, category) VALUES (?, ?, ?, ?) RETURNING id',
       name,
       grade,
-      phase
+      phase,
+      category
     );
     await audit(req.user!.id, 'create_subject', 'subject', result!.id);
     res.status(201).json({ ok: true });
@@ -1416,6 +1445,7 @@ app.put(
     const name = requireText(req.body.name, 'Nama mata pelajaran');
     const grade = Number(req.body.grade);
     const phase = phaseForGrade(grade);
+    const category = subjectCategory(req.body.category);
     const current = await one<{ grade: number; phase: string; name: string }>(
       'SELECT grade, phase, name FROM subjects WHERE id = ?',
       subjectId
@@ -1447,10 +1477,11 @@ app.put(
       assertProtectedEditAllowed('subject-grade', Boolean(hasReferences));
     }
     await execute(
-      'UPDATE subjects SET name = ?, grade = ?, phase = ? WHERE id = ?',
+      'UPDATE subjects SET name = ?, grade = ?, phase = ?, category = ? WHERE id = ?',
       name,
       grade,
       phase,
+      category,
       subjectId
     );
     await audit(req.user!.id, 'update_subject', 'subject', subjectId);
@@ -2575,6 +2606,31 @@ app.get(
 );
 
 app.post(
+  '/api/reports/:studentId/reopen',
+  requireAuth,
+  requireRole('principal'),
+  route(async (req, res) => {
+    const studentId = requireId(req.params.studentId, 'Siswa');
+    const term = requireId(String(req.body.termId), 'Periode');
+    const report = await reportData(studentId, term);
+    if (report.state === 'draft') throw new Error('Rapor sudah berada pada status Draf.');
+    const reopened = await one<{ status: string }>(
+      `UPDATE report_states SET status = 'draft',
+         homeroom_reviewed_by = NULL, homeroom_reviewed_at = NULL,
+         approved_by = NULL, approved_at = NULL,
+         finalized_by = NULL, finalized_at = NULL
+       WHERE student_id = ? AND term_id = ? AND status <> 'draft'
+       RETURNING status`,
+      studentId,
+      term
+    );
+    if (!reopened) throw new Error('Rapor sudah berada pada status Draf.');
+    await audit(req.user!.id, 'reopen_report', 'report', `${studentId}:${term}`);
+    res.json({ ok: true });
+  })
+);
+
+app.post(
   '/api/reports/:studentId/review',
   requireAuth,
   requireRole('homeroom_teacher'),
@@ -2710,8 +2766,9 @@ app.get(
       report.student.class_id
     );
     const settings = await one(
-      `SELECT name, logo_url, city, npsn, address, postal_code, village, district,
-              regency, province, website, email FROM school_settings WHERE id = 1`
+      `SELECT name, logo_url, city, principal_name, kktp, npsn, address, postal_code,
+              village, district, regency, province, website, email
+       FROM school_settings WHERE id = 1`
     );
     res.json({
       ...report,

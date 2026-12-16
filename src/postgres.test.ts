@@ -138,6 +138,10 @@ test('Supabase schema migrations are repeatable, private from API roles, and pre
     new URL('../db/migrations/005_homeroom_workflow_and_extracurricular_grades.sql', import.meta.url),
     'utf8'
   );
+  const reportSettingsMigration = await readFile(
+    new URL('../db/migrations/006_report_categories_kktp.sql', import.meta.url),
+    'utf8'
+  );
   const database = new PGlite();
   try {
     await database.exec('CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;');
@@ -163,11 +167,14 @@ test('Supabase schema migrations are repeatable, private from API roles, and pre
     await database.exec(printMigration);
     await database.exec(workflowMigration);
     await database.exec(workflowMigration);
+    await database.exec(reportSettingsMigration);
+    await database.exec(reportSettingsMigration);
     await database.exec(
       `INSERT INTO students (student_code, name, class_id, nisn, birth_place)
        VALUES ('NIS-1', 'Murid', 1, 'NISN-1', 'Kota');
        INSERT INTO academic_terms (academic_year, semester, starts_on, ends_on)
        VALUES ('2026/2027', 1, '2026-07-01', '2026-12-31');
+       INSERT INTO subjects (name, grade, phase) VALUES ('Bahasa Indonesia', 1, 'A');
        INSERT INTO report_sections (student_id, term_id, section_key, content, updated_by)
        VALUES (1, 1, 'catatan_wali_kelas', 'Catatan untuk dicetak',
          (SELECT id FROM users WHERE username = 'homeroom'));
@@ -227,6 +234,10 @@ test('Supabase schema migrations are repeatable, private from API roles, and pre
       `SELECT relrowsecurity FROM pg_class
        WHERE oid = 'public.extracurricular_assessments'::regclass`
     );
+    const reportSettings = await database.query<{ kktp: number | null; category: string }>(
+      `SELECT school_settings.kktp, subjects.category
+       FROM school_settings CROSS JOIN subjects WHERE subjects.name = 'Bahasa Indonesia'`
+    );
 
     assert.equal(settings.rows[0]?.count, 1);
     assert.equal(students.rows[0]?.count, 1);
@@ -241,6 +252,17 @@ test('Supabase schema migrations are repeatable, private from API roles, and pre
     assert.deepEqual(extracurricular.rows, [{ predicate: 'baik' }]);
     assert.deepEqual(extracurricularAccess.rows[0], { anon_select: false });
     assert.equal(extracurricularRls.rows[0]?.relrowsecurity, true);
+    assert.deepEqual(reportSettings.rows[0], { kktp: null, category: 'general' });
+    await database.query('UPDATE school_settings SET kktp = 75 WHERE id = 1');
+    await database.query(`UPDATE subjects SET category = 'school_specific' WHERE name = 'Bahasa Indonesia'`);
+    await assert.rejects(
+      database.query('UPDATE school_settings SET kktp = 101 WHERE id = 1'),
+      { code: '23514' }
+    );
+    await assert.rejects(
+      database.query(`UPDATE subjects SET category = 'invalid' WHERE name = 'Bahasa Indonesia'`),
+      { code: '23514' }
+    );
     await assert.rejects(
       database.query(
         `INSERT INTO public.users (name, username, password_hash, role)
@@ -254,6 +276,41 @@ test('Supabase schema migrations are repeatable, private from API roles, and pre
            (student_id, term_id, activity, predicate)
          VALUES (1, 1, 'Melukis', 'invalid')`
       ),
+      { code: '23514' }
+    );
+  } finally {
+    await database.close();
+  }
+});
+
+test('report category migration upgrades an existing database with constrained defaults', async () => {
+  const migration = await readFile(
+    new URL('../db/migrations/006_report_categories_kktp.sql', import.meta.url),
+    'utf8'
+  );
+  const database = new PGlite();
+  try {
+    await database.exec(
+      `CREATE TABLE school_settings (id INTEGER PRIMARY KEY);
+       CREATE TABLE subjects (id INTEGER PRIMARY KEY, name TEXT NOT NULL);`
+    );
+    await database.exec(migration);
+    await database.exec(migration);
+    await database.exec(
+      `INSERT INTO school_settings (id) VALUES (1);
+       INSERT INTO subjects (id, name) VALUES (1, 'Bahasa Indonesia');`
+    );
+    const upgraded = await database.query<{ kktp: number | null; category: string }>(
+      `SELECT school_settings.kktp, subjects.category
+       FROM school_settings CROSS JOIN subjects`
+    );
+    assert.deepEqual(upgraded.rows, [{ kktp: null, category: 'general' }]);
+    await assert.rejects(
+      database.query('UPDATE school_settings SET kktp = 101 WHERE id = 1'),
+      { code: '23514' }
+    );
+    await assert.rejects(
+      database.query(`UPDATE subjects SET category = 'invalid' WHERE id = 1`),
       { code: '23514' }
     );
   } finally {

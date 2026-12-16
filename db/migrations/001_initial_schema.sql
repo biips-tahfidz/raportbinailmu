@@ -35,7 +35,8 @@ CREATE TABLE IF NOT EXISTS school_settings (
   regency TEXT,
   province TEXT,
   website TEXT,
-  email TEXT
+  email TEXT,
+  kktp INTEGER CHECK (kktp BETWEEN 0 AND 100)
 );
 
 INSERT INTO school_settings (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
@@ -92,6 +93,8 @@ CREATE TABLE IF NOT EXISTS subjects (
   name TEXT NOT NULL,
   grade INTEGER NOT NULL CHECK (grade BETWEEN 1 AND 6),
   phase TEXT NOT NULL CHECK (phase IN ('A', 'B', 'C')),
+  category TEXT NOT NULL DEFAULT 'general'
+    CHECK (category IN ('general', 'local_content', 'school_specific')),
   UNIQUE (name, grade, phase)
 );
 
