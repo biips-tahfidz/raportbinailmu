@@ -222,9 +222,14 @@ tbody tr:last-child td { border-bottom: 0; }
 .report-print .school-specific-table tbody td:nth-child(3),
 .report-print .school-specific-table thead tr:last-child th:nth-child(3) { width: 18mm; }
 .report-print .below-kktp { color: #c00000 !important; font-weight: 700; }
-.school-specific-table .school-specific-meta th { width: auto; background: #fff; text-align: left; font-weight: 700; }
-.school-specific-table .school-specific-meta td { text-align: left !important; overflow-wrap: anywhere; }
-.school-specific-title { font-weight: 700; }
+.school-specific-identity { margin-bottom: 6mm; }
+.school-specific-title { font-weight: 700; margin: 3mm 0 2mm; text-align: center; }
+.school-specific-table td { vertical-align: middle !important; }
+.school-specific-table td:nth-child(2) { text-align: center !important; }
+.school-specific-table td:last-child { white-space: pre-line; }
+.school-specific-table th:last-child { width: auto; }
+.school-specific-table td:nth-child(4) { text-align: left !important; }
+.school-specific-table tbody td { padding-top: 4mm !important; padding-bottom: 4mm !important; }
 .report-print .report-box { border: 1px solid #444; margin-top: 4mm; break-inside: avoid; }
 .report-print .report-box > h2 { text-align: center; margin: 0; padding: 2mm; border-bottom: 1px solid #444; font-size: 12pt; }
 .report-print .report-section { border: 0; padding: 2mm; font-size: 12pt; line-height: 1.35; min-height: 0; }
@@ -244,10 +249,7 @@ tbody tr:last-child td { border-bottom: 0; }
 .report-signatures b { text-decoration: underline; }
 .principal-signature { display: grid; justify-items: center; margin-top: 4mm; font-size: 12pt; }
 .principal-signature span { height: 19mm; }
-.report-print-footer { display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 3mm; color: #333; border-top: 1px solid #555; padding-top: 2mm; background: #fff; }
-.report-footer-info { display: grid; gap: 1mm; line-height: 1.15; }
-.report-footer-info > strong { text-align: center; }
-.report-footer-info > span { overflow-wrap: anywhere; }
+.report-print-footer { display: flex; justify-content: space-between; align-items: center; gap: 8mm; color: #333; border-top: 1px solid #777; padding-top: 2mm; background: #fff; font-size: 10pt; }
 
 @media (max-width: 940px) {
   .app-shell { grid-template-columns: 210px minmax(0, 1fr); }
@@ -289,12 +291,11 @@ tbody tr:last-child td { border-bottom: 0; }
   .school-cover { padding: 24mm 18mm; }
   .biodata-page { padding: 8mm 6mm; }
   .cover-front, .school-cover { height: 277mm; min-height: 277mm; break-inside: avoid; }
-  .report-print { padding: 12mm 12mm 40mm; }
-  .school-specific-page { break-before: page; }
+  .report-print { padding: 12mm 12mm 16mm; }
   .report-print .report-table tr { break-inside: avoid; }
   .report-print .report-header { break-inside: avoid; }
   .report-print .report-table thead { display: table-header-group; }
-  .report-print-footer { position: fixed; right: 12mm; bottom: 4mm; left: 12mm; min-height: 32mm; font-size: 12pt; }
+  .report-print-footer { position: fixed; right: 12mm; bottom: 4mm; left: 12mm; min-height: 6mm; }
   .printed-page-number::after { content: "Hal. " counter(page); }
   * { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
 }
