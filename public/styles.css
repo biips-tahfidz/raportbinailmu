@@ -292,10 +292,10 @@ tbody tr:last-child td { border-bottom: 0; }
   .print-page:last-of-type { break-after: auto; }
   .cover-front, .school-cover, .biodata-page { height: 297mm; min-height: 297mm; break-inside: avoid; }
   .cover-front { padding: 14mm 10mm 8mm; }
-  .cover-front .cover-logo,
-  .cover-front .cover-logo-placeholder,
   .cover-front .cover-student,
   .cover-front .cover-ministry { transform: translateY(-50mm); }
+  .cover-front .cover-logo,
+  .cover-front .cover-logo-placeholder { transform: translateY(-45mm); }
   .school-cover { padding: 24mm 18mm; }
   .biodata-page { padding: 8mm 6mm; }
   .report-print { padding: 12mm 8mm; }
