@@ -337,16 +337,16 @@ function renderReport(result: ReportResponse): string {
     <h1 class="report-document-title">RAPOR PESERTA DIDIK DAN PROFIL PESERTA DIDIK</h1>
     <div class="report-identity">
       <div>
-        <div><strong>Nama Peserta Didik:</strong><span>${display(student.name)}</span></div>
-        <div><strong>NISN / NIS:</strong><span>${display(student.nisn)} / ${display(student.student_code)}</span></div>
-        <div><strong>Nama Sekolah:</strong><span>${display(settings.name)}</span></div>
-        <div><strong>Alamat Sekolah:</strong><span>${display(address)}</span></div>
+        <div><strong>Nama Peserta Didik</strong><i>:</i><span>${display(student.name)}</span></div>
+        <div><strong>NISN / NIS</strong><i>:</i><span>${display(student.nisn)} / ${display(student.student_code)}</span></div>
+        <div><strong>Nama Sekolah</strong><i>:</i><span>${display(settings.name)}</span></div>
+        <div><strong>Alamat Sekolah</strong><i>:</i><span>${display(address)}</span></div>
       </div>
       <div>
-        <div><strong>Kelas:</strong><span>${display(student.grade)} (${display(student.class_name)})</span></div>
-        <div><strong>Fase:</strong><span>${display(student.phase)}</span></div>
-        <div><strong>Semester:</strong><span>${term.semester === 1 ? 'Ganjil' : 'Genap'}</span></div>
-        <div><strong>Tahun Pelajaran:</strong><span>${display(term.academic_year)}</span></div>
+        <div><strong>Kelas</strong><i>:</i><span>${display(student.grade)} (${display(student.class_name)})</span></div>
+        <div><strong>Fase</strong><i>:</i><span>${display(student.phase)}</span></div>
+        <div><strong>Semester</strong><i>:</i><span>${term.semester === 1 ? 'Ganjil' : 'Genap'}</span></div>
+        <div><strong>Tahun Pelajaran</strong><i>:</i><span>${display(term.academic_year)}</span></div>
       </div>
     </div>
     <div class="report-kktp"><strong>KKTP SATUAN PENDIDIKAN:</strong><span>${settings.kktp === null ? '—' : esc(settings.kktp)}</span></div>`;
@@ -355,16 +355,16 @@ function renderReport(result: ReportResponse): string {
     ? `<article class="print-page report-print school-specific-page">
       <div class="report-identity school-specific-identity">
         <div>
-          <div><strong>Nama Satuan Pendidikan:</strong><span>${display(settings.name)}</span></div>
-          <div><strong>Alamat:</strong><span>${display(address)}</span></div>
-          <div><strong>Nama Peserta Didik:</strong><span>${display(student.name)}</span></div>
-          <div><strong>Nomor Induk / NISN:</strong><span>${display(student.student_code)} / ${display(student.nisn)}</span></div>
+          <div><strong>Nama Satuan Pendidikan</strong><i>:</i><span>${display(settings.name)}</span></div>
+          <div><strong>Alamat</strong><i>:</i><span>${display(address)}</span></div>
+          <div><strong>Nama Peserta Didik</strong><i>:</i><span>${display(student.name)}</span></div>
+          <div><strong>Nomor Induk / NISN</strong><i>:</i><span>${display(student.student_code)} / ${display(student.nisn)}</span></div>
         </div>
         <div>
-          <div><strong>Kelas:</strong><span>${display(student.grade)} (${display(student.class_name)})</span></div>
-          <div><strong>Semester:</strong><span>${term.semester === 1 ? '1 (Ganjil)' : '2 (Genap)'}</span></div>
-          <div><strong>Fase:</strong><span>${display(student.phase)}</span></div>
-          <div><strong>Tahun Pelajaran:</strong><span>${display(term.academic_year)}</span></div>
+          <div><strong>Kelas</strong><i>:</i><span>${display(student.grade)} (${display(student.class_name)})</span></div>
+          <div><strong>Semester</strong><i>:</i><span>${term.semester === 1 ? '1 (Ganjil)' : '2 (Genap)'}</span></div>
+          <div><strong>Fase</strong><i>:</i><span>${display(student.phase)}</span></div>
+          <div><strong>Tahun Pelajaran</strong><i>:</i><span>${display(term.academic_year)}</span></div>
         </div>
       </div>
       <h2 class="school-specific-title">C. Mata Pelajaran Kekhasan Satuan Pendidikan</h2>
