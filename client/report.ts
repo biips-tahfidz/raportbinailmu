@@ -138,19 +138,19 @@ function renderCover(result: PrintStudentResponse): string {
   return `
     <article class="print-page cover-front">
       <header class="cover-heading">
-        <h1>LAPORAN</h1>
-        <h2>HASIL BELAJAR MURID</h2>
-        <h2>${esc(settings.name?.toLocaleUpperCase('id-ID') || 'NAMA SEKOLAH')}</h2>
+        <h1>RAPOR PESERTA DIDIK</h1>
+        <h2>SEKOLAH DASAR</h2>
+        <h2>( SD )</h2>
       </header>
       ${logo}
       <div class="cover-student">
-        <div>Nama Murid</div><strong>${display(student.name)}</strong>
+        <div>Nama Peserta Didik</div><strong>${display(student.name)}</strong>
         <div>NISN / NIS</div><strong>${display(student.nisn)} / ${display(student.student_code)}</strong>
       </div>
       <footer class="cover-ministry"><strong>KEMENTERIAN PENDIDIKAN DASAR DAN MENENGAH</strong><strong>REPUBLIK INDONESIA</strong></footer>
     </article>
     <article class="print-page school-cover">
-      <header class="school-cover-heading"><h1>LAPORAN</h1><h2>HASIL BELAJAR MURID</h2><p>SEKOLAH DASAR (SD)</p></header>
+      <header class="school-cover-heading"><h1>IDENTITAS SATUAN PENDIDIKAN</h1><h2>RAPOR PESERTA DIDIK</h2></header>
       ${settings.logo_url ? `<img class="school-watermark" src="${esc(settings.logo_url)}" alt="" />` : ''}
       <dl class="school-details">${schoolFields.map(([label, value]) => `<div><dt>${label}</dt><dd>${display(value)}</dd></div>`).join('')}</dl>
     </article>`;
@@ -167,22 +167,32 @@ function renderBiodata(result: PrintStudentResponse): string {
   ];
   return `
     <article class="print-page biodata-page">
-      <h1>IDENTITAS MURID</h1>
+      <h1>IDENTITAS PESERTA DIDIK</h1>
       <h2>${esc(settings.name?.toLocaleUpperCase('id-ID') || 'NAMA SEKOLAH')}</h2>
       <ol class="biodata-list">
-        <li><span>Nama Murid</span><strong>${display(student.name)}</strong></li>
+        <li><span>Nama Peserta Didik</span><strong>${display(student.name)}</strong></li>
         <li><span>NIS / NISN</span><strong>${display(student.student_code)} / ${display(student.nisn)}</strong></li>
         <li><span>Tempat / Tanggal Lahir</span><strong>${display(student.birth_place)} / ${student.birth_date ? esc(new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${student.birth_date}T00:00:00Z`))) : '—'}</strong></li>
         <li><span>Jenis Kelamin</span><strong>${display(student.gender)}</strong></li>
         <li><span>Agama</span><strong>${display(student.religion)}</strong></li>
         <li><span>Pendidikan Sebelumnya</span><strong>${display(student.previous_education)}</strong></li>
-        <li><span>Alamat Murid</span><strong>${display(student.address)}</strong></li>
+        <li><span>Alamat Peserta Didik</span><strong>${display(student.address)}</strong></li>
         <li><span>Nama Orang Tua</span><strong class="sub-lines">a. Ayah: ${display(student.father_name)}<br />b. Ibu: ${display(student.mother_name)}</strong></li>
         <li><span>Pekerjaan Orang Tua</span><strong class="sub-lines">a. Ayah: ${display(student.father_occupation)}<br />b. Ibu: ${display(student.mother_occupation)}</strong></li>
         <li><span>Alamat Orang Tua</span><strong class="sub-lines">${addressFields.map(([label, value], index) => `${String.fromCharCode(97 + index)}. ${label}: ${display(value)}`).join('<br />')}</strong></li>
         <li><span>Wali Murid</span><strong class="sub-lines">a. Nama Wali: ${display(student.guardian_name)}<br />b. Pekerjaan Wali: ${display(student.guardian_occupation)}<br />c. Alamat Wali: ${display(student.guardian_address)}</strong></li>
       </ol>
-      <div class="biodata-signature"><div>${display(settings.city)}, ${today()}<strong>Kepala Sekolah</strong><div class="signature-photo">${student.photo_data ? `<img src="${esc(student.photo_data)}" alt="Pas foto murid" />` : '<span>Pas foto 3 × 4</span>'}</div><span class="manual-signature-line"></span></div></div>
+      <div class="biodata-signature">
+        <div class="biodata-signature-content">
+          <div class="signature-photo">${student.photo_data ? `<img src="${esc(student.photo_data)}" alt="Pas foto peserta didik" />` : '<span>Pas foto 3 × 4</span>'}</div>
+          <div class="principal-signature-block">
+            <span>${display(settings.city)}, ${today()}</span>
+            <strong>Kepala Sekolah</strong>
+            <span class="manual-signature-line"></span>
+            <b>${display(settings.principal_name)}</b>
+          </div>
+        </div>
+      </div>
     </article>`;
 }
 
