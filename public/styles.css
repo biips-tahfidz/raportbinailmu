@@ -227,9 +227,6 @@ tbody tr:last-child td { border-bottom: 0; }
 .report-print .school-specific-table tbody td:nth-child(3),
 .report-print .school-specific-table thead tr:last-child th:nth-child(3) { width: 20mm; }
 .report-print .below-kktp { color: #c00000 !important; font-weight: 700; }
-.school-specific-identity { margin-bottom: 6mm; border: 0; background: transparent; }
-.school-specific-identity > div:first-child > div { grid-template-columns: 43mm minmax(0, 1fr); }
-.school-specific-identity > div:last-child > div { grid-template-columns: 32mm minmax(0, 1fr); }
 .school-specific-title { font-weight: 700; margin: 3mm 0 2mm; text-align: center; }
 .school-specific-table td { vertical-align: middle !important; }
 .school-specific-table td:nth-child(2) { text-align: center !important; }
@@ -295,7 +292,7 @@ tbody tr:last-child td { border-bottom: 0; }
   .cover-front, .school-cover, .biodata-page { height: 297mm; min-height: 297mm; break-inside: avoid; }
   .cover-front { padding: 14mm 10mm 8mm; }
   .cover-front .cover-student,
-  .cover-front .cover-ministry { transform: translateY(-50mm); }
+  .cover-front .cover-ministry { transform: translateY(-30mm); }
   .cover-front .cover-logo,
   .cover-front .cover-logo-placeholder { transform: translateY(-25mm); }
   .school-cover { padding: 24mm 18mm; }
