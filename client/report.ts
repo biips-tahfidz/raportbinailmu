@@ -263,19 +263,43 @@ function renderReport(result: ReportResponse): string {
     if (!subjects.length) return '';
     return `<h2 class="report-subtitle">${title}</h2><table class="report-table subject-category-table">${tableHead}<tbody>${subjectRows(subjects)}</tbody></table>`;
   };
+  const reportIdentity = (): string => `
+    <h1 class="report-document-title">RAPOR PESERTA DIDIK DAN PROFIL PESERTA DIDIK</h1>
+    <div class="report-identity">
+      <div>
+        <div><strong>Nama Peserta Didik:</strong><span>${display(student.name)}</span></div>
+        <div><strong>NISN / NIS:</strong><span>${display(student.nisn)} / ${display(student.student_code)}</span></div>
+        <div><strong>Nama Sekolah:</strong><span>${display(settings.name)}</span></div>
+        <div><strong>Alamat Sekolah:</strong><span>${display(address)}</span></div>
+      </div>
+      <div>
+        <div><strong>Kelas:</strong><span>${display(student.grade)} (${display(student.class_name)})</span></div>
+        <div><strong>Fase:</strong><span>${display(student.phase)}</span></div>
+        <div><strong>Semester:</strong><span>${term.semester === 1 ? 'Ganjil' : 'Genap'}</span></div>
+        <div><strong>Tahun Pelajaran:</strong><span>${display(term.academic_year)}</span></div>
+      </div>
+    </div>
+    <div class="report-kktp"><strong>KKTP SATUAN PENDIDIKAN:</strong><span>${settings.kktp === null ? '—' : esc(settings.kktp)}</span></div>`;
   const schoolSpecificSubjects = categorySubjects('school_specific');
   const schoolSpecific = schoolSpecificSubjects.length
     ? `<article class="print-page report-print school-specific-page">
+      <div class="report-identity school-specific-identity">
+        <div>
+          <div><strong>Nama Satuan Pendidikan:</strong><span>${display(settings.name)}</span></div>
+          <div><strong>Alamat:</strong><span>${display(address)}</span></div>
+          <div><strong>Nama Peserta Didik:</strong><span>${display(student.name)}</span></div>
+          <div><strong>Nomor Induk / NISN:</strong><span>${display(student.student_code)} / ${display(student.nisn)}</span></div>
+        </div>
+        <div>
+          <div><strong>Kelas:</strong><span>${display(student.grade)} (${display(student.class_name)})</span></div>
+          <div><strong>Semester:</strong><span>${term.semester === 1 ? '1 (Ganjil)' : '2 (Genap)'}</span></div>
+          <div><strong>Fase:</strong><span>${display(student.phase)}</span></div>
+          <div><strong>Tahun Pelajaran:</strong><span>${display(term.academic_year)}</span></div>
+        </div>
+      </div>
+      <h2 class="school-specific-title">C. Mata Pelajaran Kekhasan Satuan Pendidikan</h2>
       <table class="report-table subject-category-table school-specific-table">
-        <thead>
-          <tr class="school-specific-meta"><th>Nama Satuan Pendidikan</th><td colspan="3">${display(settings.name)}</td></tr>
-          <tr class="school-specific-meta"><th>Alamat</th><td colspan="3">${display(address)}</td></tr>
-          <tr class="school-specific-meta"><th>Nama Peserta Didik</th><td>${display(student.name)}</td><th>Kelas</th><td>${display(student.grade)} (${display(student.class_name)})</td></tr>
-          <tr class="school-specific-meta"><th>Nomor Induk / NISN</th><td>${display(student.student_code)} / ${display(student.nisn)}</td><th>Semester</th><td>${term.semester === 1 ? '1 (Ganjil)' : '2 (Genap)'}</td></tr>
-          <tr class="school-specific-meta"><th>Fase</th><td>${display(student.phase)}</td><th>Tahun Pelajaran</th><td>${display(term.academic_year)}</td></tr>
-          <tr><th colspan="4" class="school-specific-title">C. Mata Pelajaran Kekhasan Satuan Pendidikan</th></tr>
-          <tr><th>No</th><th>Mata Pelajaran</th><th>Nilai Akhir</th><th>Capaian Kompetensi</th></tr>
-        </thead>
+        ${tableHead}
         <tbody>${subjectRows(schoolSpecificSubjects)}</tbody>
       </table>
     </article>`
@@ -301,9 +325,9 @@ function renderReport(result: ReportResponse): string {
   ];
   return `
     <article class="print-page report-print">
+      ${reportIdentity()}
       ${standardCategory('general', 'A. Mata Pelajaran Umum')}
       ${standardCategory('local_content', 'B. Muatan Lokal')}
-      ${schoolSpecific}
       ${section('kokurikuler', 'Kokurikuler')}
       ${result.sections.profil ? section('profil', 'Perkembangan Profil') : ''}
       ${extracurricular.length ? `<table class="report-table extracurricular-table"><thead><tr><th>No</th><th>Ekstrakurikuler</th><th>Keterangan</th></tr></thead><tbody>${extracurricular.join('')}</tbody></table>` : ''}
@@ -319,17 +343,12 @@ function renderReport(result: ReportResponse): string {
         <div><strong>Wali Kelas</strong><span></span><b>${display(result.homeroomTeacher)}</b></div>
       </div>
       <div class="principal-signature"><strong>Kepala Sekolah</strong><span></span><b>${display(settings.principal_name)}</b></div>
-      <footer class="report-print-footer">
-        <div class="report-footer-info">
-          <strong>RAPOR PESERTA DIDIK DAN PROFIL PESERTA DIDIK</strong>
-          <span>Nama Peserta Didik: ${display(student.name)} · NISN / NIS: ${display(student.nisn)} / ${display(student.student_code)}</span>
-          <span>Nama Sekolah: ${display(settings.name)}</span>
-          <span>Alamat Sekolah: ${display(address)}</span>
-          <span>Kelas: ${student.grade} (${esc(student.class_name)}) · Fase: ${esc(student.phase)} · Semester: ${term.semester === 1 ? 'Ganjil' : 'Genap'} · Tahun Pelajaran: ${esc(term.academic_year)} · KKTP: ${settings.kktp === null ? '—' : esc(settings.kktp)}</span>
-        </div>
-        <span class="printed-page-number"></span>
-      </footer>
-    </article>`;
+    </article>
+    ${schoolSpecific}
+    <footer class="report-print-footer">
+      <span>Nama Peserta Didik: ${display(student.name)}</span>
+      <span class="printed-page-number"></span>
+    </footer>`;
 }
 
 printButton.addEventListener('click', () => window.print());
