@@ -1,4 +1,5 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
+import ExcelJS from 'exceljs';
 import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { join } from 'node:path';
 import type { PoolClient } from 'pg';
@@ -2738,6 +2739,128 @@ app.get(
        FROM school_settings WHERE id = 1`
     );
     res.json({ student, settings, homeroomTeacher: homeroomTeacher?.name ?? '' });
+  })
+);
+
+app.get(
+  '/api/report/:studentId/export.xlsx',
+  requireAuth,
+  route(async (req, res) => {
+    const studentId = requireId(req.params.studentId, 'Siswa');
+    const termId = requireId(req.query.termId, 'Periode');
+    const report = await reportData(studentId, termId, true);
+    if (report.state !== 'finalized') {
+      fail(res, 409, 'Rapor hanya dapat diekspor setelah disetujui dan difinalisasi.');
+      return;
+    }
+    await assertStudentClassAccess(req.user!, report.student.class_id);
+    const settings = await one<{ name: string | null; kktp: number | null }>(
+      'SELECT name, kktp FROM school_settings WHERE id = 1'
+    );
+    const studentIdentity = await one<{ nisn: string | null }>(
+      'SELECT nisn FROM students WHERE id = ?',
+      studentId
+    );
+    const workbook = new ExcelJS.Workbook();
+    workbook.creator = 'Rapor Bina Ilmu';
+    workbook.subject = `Rapor ${report.student.name}`;
+    workbook.title = `Rapor ${report.student.name}`;
+    const pageSetup = {
+      paperSize: 9,
+      orientation: 'landscape' as const,
+      fitToPage: true,
+      fitToWidth: 1,
+      fitToHeight: 0,
+      margins: { left: 0.79, right: 0.59, top: 0.59, bottom: 0.59, header: 0, footer: 0 }
+    };
+    const styleSheet = (worksheet: ExcelJS.Worksheet): void => {
+      worksheet.pageSetup = pageSetup;
+      worksheet.views = [{ state: 'frozen', ySplit: 1 }];
+      worksheet.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
+      worksheet.getRow(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF315C43' } };
+      worksheet.getRow(1).alignment = { vertical: 'middle', horizontal: 'center', wrapText: true };
+      worksheet.getRow(1).height = 28;
+      worksheet.eachRow((row, rowNumber) => {
+        row.eachCell((cell) => {
+          cell.alignment = { ...cell.alignment, vertical: 'top', wrapText: true };
+          if (rowNumber > 1) {
+            cell.border = {
+              top: { style: 'thin', color: { argb: 'FF777777' } },
+              left: { style: 'thin', color: { argb: 'FF777777' } },
+              bottom: { style: 'thin', color: { argb: 'FF777777' } },
+              right: { style: 'thin', color: { argb: 'FF777777' } }
+            };
+          }
+        });
+      });
+    };
+    const identity = workbook.addWorksheet('Identitas', { pageSetup });
+    identity.columns = [{ width: 28 }, { width: 48 }];
+    identity.addRows([
+      ['Informasi', 'Rapor Peserta Didik'],
+      ['Nama Peserta Didik', report.student.name],
+      ['NIS / NISN', `${report.student.student_code} / ${studentIdentity?.nisn ?? '—'}`],
+      ['Nama Sekolah', settings?.name ?? ''],
+      ['Kelas', `${report.student.grade} (${report.student.class_name})`],
+      ['Fase', report.student.phase],
+      ['Semester', report.term.semester === 1 ? 'Ganjil' : 'Genap'],
+      ['Tahun Pelajaran', report.term.academic_year],
+      ['KKTP Satuan Pendidikan', settings?.kktp ?? '—']
+    ]);
+    styleSheet(identity);
+    const scores = workbook.addWorksheet('Nilai dan Capaian', { pageSetup });
+    scores.columns = [
+      { header: 'Kategori', key: 'category', width: 28 },
+      { header: 'Mata Pelajaran', key: 'subject', width: 36 },
+      { header: 'Nilai Akhir', key: 'score', width: 14 },
+      { header: 'Capaian Kompetensi', key: 'narrative', width: 100 }
+    ];
+    const categoryNames = {
+      general: 'Mata Pelajaran Umum',
+      local_content: 'Muatan Lokal',
+      school_specific: 'Kekhasan Satuan Pendidikan'
+    };
+    report.subjects.forEach((subject) => {
+      const row = scores.addRow({
+        category: categoryNames[subject.category],
+        subject: subject.name,
+        score: subject.score,
+        narrative: subject.narrative ?? ''
+      });
+      row.height = 48;
+      if (subject.score !== null && settings?.kktp !== null && settings?.kktp !== undefined && subject.score < settings.kktp) {
+        row.getCell('score').font = { color: { argb: 'FFC00000' }, bold: true };
+      }
+    });
+    styleSheet(scores);
+    const notes = workbook.addWorksheet('Catatan');
+    notes.columns = [{ header: 'Bagian', key: 'section', width: 34 }, { header: 'Catatan', key: 'content', width: 100 }];
+    Object.entries(report.sections).forEach(([section, content]) => {
+      const row = notes.addRow({ section, content });
+      row.height = 48;
+    });
+    styleSheet(notes);
+    const extracurricular = workbook.addWorksheet('Ekstrakurikuler');
+    extracurricular.columns = [
+      { header: 'Kegiatan', key: 'activity', width: 36 },
+      { header: 'Predikat', key: 'predicate', width: 22 },
+      { header: 'Keterangan', key: 'description', width: 80 }
+    ];
+    report.extracurricularAssessments.forEach((assessment) => extracurricular.addRow(assessment));
+    styleSheet(extracurricular);
+    const attendance = workbook.addWorksheet('Kehadiran');
+    attendance.columns = [{ header: 'Status', key: 'status', width: 30 }, { header: 'Jumlah Hari', key: 'days', width: 18 }];
+    [
+      ['Hadir', report.attendance.H],
+      ['Sakit', report.attendance.S],
+      ['Izin', report.attendance.I],
+      ['Tanpa keterangan', report.attendance.A]
+    ].forEach(([status, days]) => attendance.addRow({ status, days }));
+    styleSheet(attendance);
+    const safeName = report.student.name.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-|-$/g, '') || 'rapor';
+    res.attachment(`Rapor-${safeName}.xlsx`);
+    res.type('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.send(Buffer.from(await workbook.xlsx.writeBuffer()));
   })
 );
 
