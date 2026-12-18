@@ -199,12 +199,12 @@ tbody tr:last-child td { border-bottom: 0; }
 .report-print .report-header h1 { font-size: 15pt; }
 .report-print .report-header p { font-size: 9pt; }
 .report-document-title { text-align: center; margin: 0 0 5mm; font-size: 12pt; }
-.report-identity { display: grid; grid-template-columns: 1.12fr .88fr; gap: 1mm 3mm; margin: 3mm 0; }
+.report-identity { display: grid; grid-template-columns: 1.12fr .88fr; gap: 1mm 3mm; margin: 3mm 0; min-width: 0; }
 .report-identity > div { display: grid; gap: .5mm; }
-.report-identity > div > div { display: grid; grid-template-columns: 31mm 1fr; gap: 1mm; white-space: nowrap; }
-.report-identity > div:last-child > div { grid-template-columns: 25mm 1fr; }
+.report-identity > div > div { display: grid; grid-template-columns: 36mm minmax(0, 1fr); gap: 1mm; white-space: nowrap; min-width: 0; }
+.report-identity > div:last-child > div { grid-template-columns: 32mm minmax(0, 1fr); }
 .report-identity strong, .report-identity span { font-size: 12pt; }
-.report-identity span { overflow-wrap: anywhere; }
+.report-identity span { min-width: 0; }
 .report-kktp { display: flex; justify-content: flex-end; align-items: center; gap: 2mm; margin: 2mm 0 3mm; font-size: 12pt; }
 .report-kktp span { display: inline-grid; place-items: center; min-width: 24mm; min-height: 8mm; border: 1px solid #333; font-weight: 700; }
 .report-subtitle { margin: 5mm 0 2mm !important; }
@@ -226,8 +226,8 @@ tbody tr:last-child td { border-bottom: 0; }
 .report-print .school-specific-table thead tr:last-child th:nth-child(3) { width: 20mm; }
 .report-print .below-kktp { color: #c00000 !important; font-weight: 700; }
 .school-specific-identity { margin-bottom: 6mm; border: 0; background: transparent; }
-.school-specific-identity > div:first-child > div { grid-template-columns: 39mm 1fr; }
-.school-specific-identity > div:last-child > div { grid-template-columns: 25mm 1fr; }
+.school-specific-identity > div:first-child > div { grid-template-columns: 43mm minmax(0, 1fr); }
+.school-specific-identity > div:last-child > div { grid-template-columns: 32mm minmax(0, 1fr); }
 .school-specific-title { font-weight: 700; margin: 3mm 0 2mm; text-align: center; }
 .school-specific-table td { vertical-align: middle !important; }
 .school-specific-table td:nth-child(2) { text-align: center !important; }
@@ -298,7 +298,7 @@ tbody tr:last-child td { border-bottom: 0; }
   .cover-front .cover-ministry { transform: translateY(-50mm); }
   .school-cover { padding: 24mm 18mm; }
   .biodata-page { padding: 8mm 6mm; }
-  .report-print { padding: 15mm 12mm 15mm 12mm; }
+  .report-print { padding: 12mm 8mm; }
   .report-print .report-table tr { break-inside: avoid; }
   .report-print .report-header { break-inside: avoid; }
   .report-print .report-table thead { display: table-header-group; }
