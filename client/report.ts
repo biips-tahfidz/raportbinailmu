@@ -114,7 +114,7 @@ async function load(): Promise<void> {
   if (!response.ok) throw new Error(result.error ?? 'Rapor tidak dapat dibuka.');
   if (result.state !== 'finalized') throw new Error('Rapor belum difinalisasi.');
   root.innerHTML = renderReport(result);
-  document.title = `Rapor ${result.student.name} — ${result.settings.name || 'Rapor Bina Ilmu'}`;
+  document.title = '';
   printButton.disabled = false;
 }
 
@@ -189,29 +189,56 @@ function renderBiodata(result: PrintStudentResponse): string {
 function renderReport(result: ReportResponse): string {
   const { student, term, settings } = result;
   const address = schoolAddress(settings);
+  const normalizeSubjectName = (name: string): string =>
+    name.toLocaleLowerCase('id-ID').replace(/&/g, ' dan ').replace(/[^a-z0-9]+/g, ' ').trim();
+  const preferredSubjectOrder: Record<'general' | 'school_specific', string[][]> = {
+    general: [
+      ['pendidikan agama islam dan budi pekerti', 'pendidikan agama islam', 'pai'],
+      ['pendidikan pancasila'],
+      ['bahasa indonesia'],
+      ['matematika'],
+      ['ipas', 'ilmu pengetahuan alam dan sosial'],
+      ['seni dan budaya', 'seni budaya', 'seni'],
+      ['pjok', 'pendidikan jasmani olahraga dan kesehatan', 'olahraga'],
+      ['bahasa inggris'],
+      ['koding', 'coding']
+    ],
+    school_specific: [
+      ['tahfidzul quran', 'tahfidz al quran', 'tahfidz'],
+      ['akidah', 'aqidah'],
+      ['al quran dan hadits', 'quran hadits', 'quran dan hadits'],
+      ['fiqih', 'fikih'],
+      ['adab islami'],
+      ['bahasa arab'],
+      ['siroh', 'sirah']
+    ]
+  };
+  const orderedSubjects = (
+    category: 'general' | 'local_content' | 'school_specific'
+  ): ReportResponse['subjects'] => {
+    const subjects = result.subjects.filter((subject) =>
+      (subject.category ?? 'general') === category
+    );
+    if (category === 'local_content') return subjects;
+    const priorities = preferredSubjectOrder[category];
+    return subjects
+      .map((subject, index) => {
+        const normalized = normalizeSubjectName(subject.name);
+        const priority = priorities.findIndex((aliases) =>
+          aliases.some((alias) => normalized.includes(normalizeSubjectName(alias)))
+        );
+        return { subject, index, priority: priority < 0 ? priorities.length + index : priority };
+      })
+      .sort((left, right) => left.priority - right.priority || left.index - right.index)
+      .map(({ subject }) => subject);
+  };
   const section = (key: string, title: string): string => {
     const content = result.sections[key];
     if (!content) return '';
     return `<section class="report-box"><h2>${title}</h2><div class="report-section">${esc(content)}</div></section>`;
   };
   const categorySubjects = (category: ReportResponse['subjects'][number]['category']) =>
-    result.subjects.filter((subject) => (subject.category ?? 'general') === category);
-  const identityColumn = (fields: [string, unknown][]): string =>
-    `<div>${fields.map(([label, value]) => `<div><strong>${label}</strong><span>${display(value)}</span></div>`).join('')}</div>`;
-  const identity = `<div class="report-identity">
-    ${identityColumn([
-      ['Nama Peserta Didik', student.name],
-      ['NISN / NIS', `${student.nisn || '—'} / ${student.student_code}`],
-      ['Nama Sekolah', settings.name],
-      ['Alamat Sekolah', address]
-    ])}
-    ${identityColumn([
-      ['Kelas', `${student.grade} (${student.class_name})`],
-      ['Fase', student.phase],
-      ['Semester', term.semester === 1 ? 'Ganjil' : 'Genap'],
-      ['Tahun Pelajaran', term.academic_year]
-    ])}
-  </div>`;
+    orderedSubjects(category);
   const tableHead = `<thead><tr><th>No</th><th>Mata Pelajaran</th><th>Nilai Akhir</th><th>Capaian Kompetensi</th></tr></thead>`;
   const subjectRows = (subjects: ReportResponse['subjects']): string =>
     subjects.map((subject, index) => {
@@ -228,17 +255,20 @@ function renderReport(result: ReportResponse): string {
   };
   const schoolSpecificSubjects = categorySubjects('school_specific');
   const schoolSpecific = schoolSpecificSubjects.length
-    ? `<table class="report-table subject-category-table school-specific-table">
+    ? `<article class="print-page report-print school-specific-page">
+      <table class="report-table subject-category-table school-specific-table">
         <thead>
-          <tr><th colspan="4"><div class="school-specific-heading">
-            <div><strong>Nama Satuan Pendidikan</strong><span>${display(settings.name)}</span><strong>Alamat</strong><span>${display(address)}</span><strong>Nama Peserta Didik</strong><span>${display(student.name)}</span><strong>Nomor Induk / NISN</strong><span>${display(student.student_code)} / ${display(student.nisn)}</span></div>
-            <div><strong>Kelas</strong><span>${display(student.grade)} (${display(student.class_name)})</span><strong>Semester</strong><span>${term.semester === 1 ? '1 (Ganjil)' : '2 (Genap)'}</span><strong>Fase</strong><span>${display(student.phase)}</span><strong>Tahun Pelajaran</strong><span>${display(term.academic_year)}</span></div>
-          </div></th></tr>
+          <tr class="school-specific-meta"><th>Nama Satuan Pendidikan</th><td colspan="3">${display(settings.name)}</td></tr>
+          <tr class="school-specific-meta"><th>Alamat</th><td colspan="3">${display(address)}</td></tr>
+          <tr class="school-specific-meta"><th>Nama Peserta Didik</th><td>${display(student.name)}</td><th>Kelas</th><td>${display(student.grade)} (${display(student.class_name)})</td></tr>
+          <tr class="school-specific-meta"><th>Nomor Induk / NISN</th><td>${display(student.student_code)} / ${display(student.nisn)}</td><th>Semester</th><td>${term.semester === 1 ? '1 (Ganjil)' : '2 (Genap)'}</td></tr>
+          <tr class="school-specific-meta"><th>Fase</th><td>${display(student.phase)}</td><th>Tahun Pelajaran</th><td>${display(term.academic_year)}</td></tr>
           <tr><th colspan="4" class="school-specific-title">C. Mata Pelajaran Kekhasan Satuan Pendidikan</th></tr>
           <tr><th>No</th><th>Mata Pelajaran</th><th>Nilai Akhir</th><th>Capaian Kompetensi</th></tr>
         </thead>
         <tbody>${subjectRows(schoolSpecificSubjects)}</tbody>
-      </table>`
+      </table>
+    </article>`
     : '';
   const extracurricular = (result.sections.ekstrakurikuler ?? '')
     .split(/\r?\n/)
@@ -261,9 +291,6 @@ function renderReport(result: ReportResponse): string {
   ];
   return `
     <article class="print-page report-print">
-      <h1 class="report-document-title">RAPOR PESERTA DIDIK DAN PROFIL PESERTA DIDIK</h1>
-      ${identity}
-      <div class="report-kktp"><strong>KKTP SATUAN PENDIDIKAN :</strong><span>${settings.kktp === null ? '—' : esc(settings.kktp)}</span></div>
       ${standardCategory('general', 'A. Mata Pelajaran Umum')}
       ${standardCategory('local_content', 'B. Muatan Lokal')}
       ${schoolSpecific}
@@ -282,7 +309,16 @@ function renderReport(result: ReportResponse): string {
         <div><strong>Wali Kelas</strong><span></span><b>${display(result.homeroomTeacher)}</b></div>
       </div>
       <div class="principal-signature"><strong>Kepala Sekolah</strong><span></span><b>${display(settings.principal_name)}</b></div>
-      <footer class="report-print-footer"><span>${esc(student.name)}</span><span class="printed-page-number"></span></footer>
+      <footer class="report-print-footer">
+        <div class="report-footer-info">
+          <strong>RAPOR PESERTA DIDIK DAN PROFIL PESERTA DIDIK</strong>
+          <span>Nama Peserta Didik: ${display(student.name)} · NISN / NIS: ${display(student.nisn)} / ${display(student.student_code)}</span>
+          <span>Nama Sekolah: ${display(settings.name)}</span>
+          <span>Alamat Sekolah: ${display(address)}</span>
+          <span>Kelas: ${student.grade} (${esc(student.class_name)}) · Fase: ${esc(student.phase)} · Semester: ${term.semester === 1 ? 'Ganjil' : 'Genap'} · Tahun Pelajaran: ${esc(term.academic_year)} · KKTP: ${settings.kktp === null ? '—' : esc(settings.kktp)}</span>
+        </div>
+        <span class="printed-page-number"></span>
+      </footer>
     </article>`;
 }
 
