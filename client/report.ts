@@ -76,6 +76,9 @@ interface PrintStudentResponse {
 const root = document.querySelector<HTMLElement>('#report')!;
 const toast = document.querySelector<HTMLElement>('#toast')!;
 const printButton = document.querySelector<HTMLButtonElement>('#print-button')!;
+const wordButton = document.querySelector<HTMLButtonElement>('#word-button')!;
+const excelButton = document.querySelector<HTMLButtonElement>('#excel-button')!;
+document.title = '';
 const esc = (value: unknown): string =>
   String(value ?? '').replace(/[&<>"']/g, (character) => {
     const entities: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -104,8 +107,8 @@ async function load(): Promise<void> {
     const result = (await response.json()) as PrintStudentResponse & { error?: string };
     if (!response.ok) throw new Error(result.error ?? 'Data murid tidak dapat dibuka.');
     root.innerHTML = type === 'cover' ? renderCover(result) : renderBiodata(result);
-    document.title = `${type === 'cover' ? 'Cover' : 'Identitas murid'} — ${result.student.name}`;
     printButton.disabled = false;
+    wordButton.disabled = false;
     return;
   }
   if (!termId) throw new Error('Tautan rapor tidak lengkap.');
@@ -114,8 +117,73 @@ async function load(): Promise<void> {
   if (!response.ok) throw new Error(result.error ?? 'Rapor tidak dapat dibuka.');
   if (result.state !== 'finalized') throw new Error('Rapor belum difinalisasi.');
   root.innerHTML = renderReport(result);
-  document.title = '';
   printButton.disabled = false;
+  wordButton.disabled = false;
+  excelButton.hidden = false;
+  excelButton.disabled = false;
+}
+
+function downloadFile(filename: string, content: BlobPart, type: string): void {
+  const url = URL.createObjectURL(new Blob([content], { type }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function downloadName(extension: string): string {
+  const name = root.querySelector('.cover-student strong, .biodata-list li:first-child strong, .report-identity span')?.textContent?.trim() || 'rapor';
+  const safeName = name.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-|-$/g, '');
+  return `${safeName || 'rapor'}.${extension}`;
+}
+
+async function downloadWordDocument(): Promise<void> {
+  wordButton.disabled = true;
+  try {
+    const response = await fetch('/styles.css');
+    if (!response.ok) throw new Error('Gaya cetak tidak dapat dimuat.');
+    const styles = await response.text();
+    const markup = `<!doctype html><html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" lang="id"><head><meta charset="utf-8"><title></title><style>${styles}
+      @page { size: 21cm 29.7cm; margin: 0; }
+      body { margin: 0; }
+      .report-page { background: #fff; }
+      .report-sheet { width: 21cm; max-width: none; margin: 0; padding: 0; box-shadow: none; }
+      .print-page { page-break-after: always; break-after: page; }
+      .print-page:last-of-type { page-break-after: auto; break-after: auto; }
+      .cover-front, .school-cover, .biodata-page { min-height: 27.7cm; }
+      .report-print { padding: 1.5cm 1.5cm 1.5cm 2cm; }
+      .report-print-footer { position: fixed; right: 1.5cm; bottom: .4cm; left: 2cm; }
+      .report-print .report-table td, .report-print .report-table th { line-height: 1.15; padding: .1cm; }
+    </style></head><body class="report-page"><main class="report-sheet">${root.innerHTML}</main></body></html>`;
+    downloadFile(downloadName('doc'), markup, 'application/msword;charset=utf-8');
+  } catch (error) {
+    toast.textContent = error instanceof Error ? error.message : 'Dokumen Word tidak dapat dibuat.';
+  } finally {
+    wordButton.disabled = false;
+  }
+}
+
+async function downloadExcelWorkbook(): Promise<void> {
+  const params = new URLSearchParams(location.search);
+  const studentId = params.get('studentId');
+  const termId = params.get('termId');
+  if (!studentId || !termId) return;
+  excelButton.disabled = true;
+  try {
+    const response = await fetch(
+      `/api/report/${encodeURIComponent(studentId)}/export.xlsx?termId=${encodeURIComponent(termId)}`
+    );
+    if (!response.ok) {
+      const result = await response.json() as { error?: string };
+      throw new Error(result.error ?? 'Buku kerja Excel tidak dapat dibuat.');
+    }
+    downloadFile(downloadName('xlsx'), await response.arrayBuffer(), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  } catch (error) {
+    toast.textContent = error instanceof Error ? error.message : 'Buku kerja Excel tidak dapat dibuat.';
+  } finally {
+    excelButton.disabled = false;
+  }
 }
 
 function renderCover(result: PrintStudentResponse): string {
@@ -352,6 +420,8 @@ function renderReport(result: ReportResponse): string {
 }
 
 printButton.addEventListener('click', () => window.print());
+wordButton.addEventListener('click', () => void downloadWordDocument());
+excelButton.addEventListener('click', () => void downloadExcelWorkbook());
 void load().catch((error: unknown) => {
   root.innerHTML = `<div class="callout error">${esc(error instanceof Error ? error.message : 'Dokumen tidak dapat dibuka.')}</div>`;
   toast.textContent = error instanceof Error ? error.message : 'Dokumen tidak dapat dibuka.';
