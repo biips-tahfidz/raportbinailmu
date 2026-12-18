@@ -90,6 +90,10 @@ const display = (value: unknown): string => {
 };
 const today = (): string =>
   new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'long', year: 'numeric' }).format(new Date());
+const cityName = (city: unknown): string => {
+  const value = String(city ?? '').trim();
+  return value ? esc(value.split(',')[0]?.trim() || value) : '—';
+};
 const schoolAddress = (settings: SchoolSettings): string =>
   [settings.address, settings.village, settings.district, settings.regency, settings.province]
     .filter((part) => part?.trim())
@@ -152,8 +156,8 @@ async function downloadWordDocument(): Promise<void> {
       .print-page { page-break-after: always; break-after: page; }
       .print-page:last-of-type { page-break-after: auto; break-after: auto; }
       .cover-front, .school-cover, .biodata-page { min-height: 27.7cm; }
-      .report-print { padding: 1.5cm 1.5cm 1.5cm 2cm; }
-      .report-print-footer { position: fixed; right: 1.5cm; bottom: .4cm; left: 2cm; }
+      .report-print { padding: 1.5cm 1.2cm; }
+      .report-print-footer { position: fixed; right: 1.2cm; bottom: .4cm; left: 1.2cm; }
       .report-print .report-table td, .report-print .report-table th { line-height: 1.15; padding: .1cm; }
     </style></head><body class="report-page"><main class="report-sheet">${root.innerHTML}</main></body></html>`;
     downloadFile(downloadName('doc'), markup, 'application/msword;charset=utf-8');
@@ -254,7 +258,7 @@ function renderBiodata(result: PrintStudentResponse): string {
         <div class="biodata-signature-content">
           <div class="signature-photo">${student.photo_data ? `<img src="${esc(student.photo_data)}" alt="Pas foto peserta didik" />` : '<span>Pas foto 3 × 4</span>'}</div>
           <div class="principal-signature-block">
-            <span>${display(settings.city)}, ${today()}</span>
+            <span>${cityName(settings.city)}, ${today()}</span>
             <strong>Kepala Sekolah</strong>
             <span class="manual-signature-line"></span>
             <b>${display(settings.principal_name)}</b>
@@ -349,6 +353,13 @@ function renderReport(result: ReportResponse): string {
     </div>
     <div class="report-kktp"><strong>KKTP SATUAN PENDIDIKAN:</strong><span>${settings.kktp === null ? '—' : esc(settings.kktp)}</span></div>`;
   const schoolSpecificSubjects = categorySubjects('school_specific');
+  const localSubjects = categorySubjects('local_content');
+  const localContentPage = localSubjects.length
+    ? `<article class="print-page report-print local-content-page">
+      ${reportIdentity()}
+      ${standardCategory('local_content', 'B. Muatan Lokal')}
+    </article>`
+    : '';
   const schoolSpecific = schoolSpecificSubjects.length
     ? `<article class="print-page report-print school-specific-page">
       <div class="report-identity school-specific-identity">
@@ -395,7 +406,10 @@ function renderReport(result: ReportResponse): string {
     <article class="print-page report-print">
       ${reportIdentity()}
       ${standardCategory('general', 'A. Mata Pelajaran Umum')}
-      ${standardCategory('local_content', 'B. Muatan Lokal')}
+    </article>
+    ${localContentPage}
+    ${schoolSpecific}
+    <article class="print-page report-print continuation-page">
       ${section('kokurikuler', 'Kokurikuler')}
       ${result.sections.profil ? section('profil', 'Perkembangan Profil') : ''}
       ${extracurricular.length ? `<table class="report-table extracurricular-table"><thead><tr><th>No</th><th>Ekstrakurikuler</th><th>Keterangan</th></tr></thead><tbody>${extracurricular.join('')}</tbody></table>` : ''}
@@ -405,14 +419,13 @@ function renderReport(result: ReportResponse): string {
         <section class="report-box"><h2>Catatan Wali Kelas</h2><div class="report-section note-area">${esc(result.sections.catatan_wali_kelas || '—')}</div></section>
       </div>
       <section class="report-box parent-response"><h2>Tanggapan Orang Tua / Wali</h2><div></div></section>
-      <p class="report-date">${display(settings.city)}, ${today()}</p>
+      <p class="report-date">${cityName(settings.city)}, ${today()}</p>
       <div class="report-signatures">
         <div><strong>Orang Tua / Wali Murid</strong><span></span><i></i></div>
         <div><strong>Wali Kelas</strong><span></span><b>${display(result.homeroomTeacher)}</b></div>
       </div>
       <div class="principal-signature"><strong>Kepala Sekolah</strong><span></span><b>${display(settings.principal_name)}</b></div>
     </article>
-    ${schoolSpecific}
     <footer class="report-print-footer">
       <span>Nama Peserta Didik: ${display(student.name)}</span>
       <span class="printed-page-number"></span>

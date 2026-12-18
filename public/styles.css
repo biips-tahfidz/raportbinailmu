@@ -199,9 +199,10 @@ tbody tr:last-child td { border-bottom: 0; }
 .report-print .report-header h1 { font-size: 15pt; }
 .report-print .report-header p { font-size: 9pt; }
 .report-document-title { text-align: center; margin: 0 0 5mm; font-size: 12pt; }
-.report-identity { display: grid; grid-template-columns: 1.15fr .85fr; gap: 1mm 7mm; margin: 3mm 0; }
+.report-identity { display: grid; grid-template-columns: 1.12fr .88fr; gap: 1mm 3mm; margin: 3mm 0; }
 .report-identity > div { display: grid; gap: .5mm; }
-.report-identity > div > div { display: grid; grid-template-columns: 37mm 1fr; gap: 2mm; }
+.report-identity > div > div { display: grid; grid-template-columns: 31mm 1fr; gap: 1mm; white-space: nowrap; }
+.report-identity > div:last-child > div { grid-template-columns: 25mm 1fr; }
 .report-identity strong, .report-identity span { font-size: 12pt; }
 .report-identity span { overflow-wrap: anywhere; }
 .report-kktp { display: flex; justify-content: flex-end; align-items: center; gap: 2mm; margin: 2mm 0 3mm; font-size: 12pt; }
@@ -292,11 +293,11 @@ tbody tr:last-child td { border-bottom: 0; }
   .cover-front { padding: 14mm 10mm 8mm; }
   .school-cover { padding: 24mm 18mm; }
   .biodata-page { padding: 8mm 6mm; }
-  .report-print { padding: 15mm 15mm 15mm 20mm; }
+  .report-print { padding: 15mm 12mm 15mm 12mm; }
   .report-print .report-table tr { break-inside: avoid; }
   .report-print .report-header { break-inside: avoid; }
   .report-print .report-table thead { display: table-header-group; }
-  .report-print-footer { position: fixed; right: 15mm; bottom: 4mm; left: 20mm; min-height: 6mm; }
+  .report-print-footer { position: fixed; right: 12mm; bottom: 4mm; left: 12mm; min-height: 6mm; }
   .printed-page-number::after { content: "Hal. " counter(page); }
   * { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
 }
