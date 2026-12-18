@@ -94,10 +94,8 @@ const cityName = (city: unknown): string => {
   const value = String(city ?? '').trim();
   return value ? esc(value.split(',')[0]?.trim() || value) : '—';
 };
-const schoolAddress = (settings: SchoolSettings): string =>
-  [settings.address, settings.village, settings.district, settings.regency, settings.province]
-    .filter((part) => part?.trim())
-    .join(', ');
+const schoolAddress = (): string =>
+  'Jl. Gang Masjid Imam Syafii, Bangkle';
 
 async function load(): Promise<void> {
   const params = new URLSearchParams(location.search);
@@ -270,7 +268,7 @@ function renderBiodata(result: PrintStudentResponse): string {
 
 function renderReport(result: ReportResponse): string {
   const { student, term, settings } = result;
-  const address = schoolAddress(settings);
+  const address = schoolAddress();
   const normalizeSubjectName = (name: string): string =>
     name.toLocaleLowerCase('id-ID').replace(/&/g, ' dan ').replace(/[^a-z0-9]+/g, ' ').trim();
   const preferredSubjectOrder: Record<'general' | 'school_specific', string[][]> = {
@@ -353,13 +351,6 @@ function renderReport(result: ReportResponse): string {
     </div>
     <div class="report-kktp"><strong>KKTP SATUAN PENDIDIKAN:</strong><span>${settings.kktp === null ? '—' : esc(settings.kktp)}</span></div>`;
   const schoolSpecificSubjects = categorySubjects('school_specific');
-  const localSubjects = categorySubjects('local_content');
-  const localContentPage = localSubjects.length
-    ? `<article class="print-page report-print local-content-page">
-      ${reportIdentity()}
-      ${standardCategory('local_content', 'B. Muatan Lokal')}
-    </article>`
-    : '';
   const schoolSpecific = schoolSpecificSubjects.length
     ? `<article class="print-page report-print school-specific-page">
       <div class="report-identity school-specific-identity">
@@ -406,8 +397,8 @@ function renderReport(result: ReportResponse): string {
     <article class="print-page report-print">
       ${reportIdentity()}
       ${standardCategory('general', 'A. Mata Pelajaran Umum')}
+      ${standardCategory('local_content', 'B. Muatan Lokal')}
     </article>
-    ${localContentPage}
     ${schoolSpecific}
     <article class="print-page report-print continuation-page">
       ${section('kokurikuler', 'Kokurikuler')}
@@ -425,11 +416,7 @@ function renderReport(result: ReportResponse): string {
         <div><strong>Wali Kelas</strong><span></span><b>${display(result.homeroomTeacher)}</b></div>
       </div>
       <div class="principal-signature"><strong>Kepala Sekolah</strong><span></span><b>${display(settings.principal_name)}</b></div>
-    </article>
-    <footer class="report-print-footer">
-      <span>Nama Peserta Didik: ${display(student.name)}</span>
-      <span class="printed-page-number"></span>
-    </footer>`;
+    </article>`;
 }
 
 printButton.addEventListener('click', () => window.print());
