@@ -156,13 +156,13 @@ tbody tr:last-child td { border-bottom: 0; }
 .report-section-form .hint { margin-top: 4px; }
 .print-page { box-sizing: border-box; position: relative; width: 100%; min-height: 265mm; margin: 0 auto 28px; padding: 10mm; background: #fff; color: #111; }
 .cover-front { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 18mm 12mm 12mm; }
-.cover-heading h1 { margin: 0 0 7mm; font-size: 30pt; letter-spacing: .18em; }
-.cover-heading h2 { margin: 0 0 4mm; font-size: 21pt; }
-.cover-logo { width: 75mm; height: 90mm; margin: auto 0 8mm; object-fit: contain; }
-.cover-logo-placeholder { width: 75mm; height: 80mm; margin: auto 0 8mm; display: grid; place-items: center; color: #777; border: 1px dashed #aaa; }
+.cover-heading h1 { margin: 0 0 5mm; font-size: 26pt; }
+.cover-heading h2 { margin: 0 0 3mm; font-size: 19pt; }
+.cover-logo { width: 68mm; height: 78mm; margin: auto 0 7mm; object-fit: contain; }
+.cover-logo-placeholder { width: 68mm; height: 70mm; margin: auto 0 7mm; display: grid; place-items: center; color: #777; border: 1px dashed #aaa; }
 .cover-student { width: 100%; display: grid; gap: 3mm; font-size: 17pt; }
 .cover-student strong { display: block; border: 2px solid #111; padding: 5mm; font-size: 19pt; }
-.cover-ministry { display: grid; gap: 3mm; margin-top: auto; font-size: 16pt; }
+.cover-ministry { display: grid; gap: 2mm; margin-top: auto; font-size: 13pt; }
 .school-cover { padding: 26mm 18mm; }
 .school-cover-heading { text-align: center; margin-bottom: 16mm; }
 .school-cover-heading h1 { letter-spacing: .2em; font-size: 27pt; margin: 0 0 7mm; }
@@ -183,12 +183,13 @@ tbody tr:last-child td { border-bottom: 0; }
 .biodata-list li > span::after { content: ':'; float: right; padding-right: 3mm; }
 .biodata-list li > strong { display: inline-block; width: calc(100% - 58mm); font-weight: 400; vertical-align: top; white-space: pre-wrap; }
 .biodata-list .sub-lines { padding-left: 6mm; }
-.biodata-signature { display: flex; justify-content: flex-end; text-align: center; margin-top: 10mm; padding-right: 8mm; }
-.biodata-signature > div { width: 55mm; display: flex; flex-direction: column; align-items: center; gap: 2mm; }
-.biodata-signature strong { margin-bottom: 1mm; }
-.signature-photo { width: 30mm; height: 40mm; display: grid; place-items: center; border: 1px solid #555; font-size: 9pt; }
+.biodata-signature { display: flex; justify-content: flex-end; margin-top: 10mm; padding-right: 8mm; }
+.biodata-signature-content { display: flex; align-items: flex-end; justify-content: center; gap: 12mm; text-align: center; }
+.principal-signature-block { width: 55mm; display: flex; flex-direction: column; align-items: center; gap: 2mm; }
+.principal-signature-block strong { margin-top: 2mm; }
+.signature-photo { width: 30mm; height: 40mm; flex: 0 0 30mm; display: grid; place-items: center; border: 1px solid #555; font-size: 9pt; }
 .signature-photo img { width: 100%; height: 100%; object-fit: cover; }
-.manual-signature-line { display: block; width: 42mm; height: 12mm; border-bottom: 1px solid #111; }
+.manual-signature-line { display: block; width: 42mm; height: 15mm; border-bottom: 1px solid #111; }
 .report-print { page: report; padding: 12mm 12mm 18mm; font: 12pt/1.35 'Times New Roman', Times, serif; }
 .report-print * { font-family: 'Times New Roman', Times, serif; font-size: 12pt; }
 .report-print .report-header { min-height: 20mm; margin-bottom: 5mm; padding-bottom: 3mm; }
@@ -284,9 +285,10 @@ tbody tr:last-child td { border-bottom: 0; }
   .print-page { width: 100%; min-height: 0; margin: 0; padding: 0; box-shadow: none; break-after: page; }
   .print-page:last-child { break-after: auto; }
   .cover-front, .school-cover, .biodata-page { min-height: 277mm; }
-  .cover-front { padding: 16mm 10mm 8mm; }
+  .cover-front { padding: 14mm 10mm 8mm; }
   .school-cover { padding: 24mm 18mm; }
   .biodata-page { padding: 8mm 6mm; }
+  .cover-front, .school-cover { height: 277mm; min-height: 277mm; break-inside: avoid; }
   .report-print { padding: 12mm 12mm 40mm; }
   .school-specific-page { break-before: page; }
   .report-print .report-table tr { break-inside: avoid; }

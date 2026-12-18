@@ -2733,7 +2733,7 @@ app.get(
       student.class_id
     );
     const settings = await one(
-      `SELECT name, logo_url, city, npsn, address, postal_code, village, district,
+      `SELECT name, logo_url, city, principal_name, npsn, address, postal_code, village, district,
               regency, province, website, email
        FROM school_settings WHERE id = 1`
     );
