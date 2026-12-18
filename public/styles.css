@@ -225,7 +225,9 @@ tbody tr:last-child td { border-bottom: 0; }
 .report-print .school-specific-table tbody td:nth-child(3),
 .report-print .school-specific-table thead tr:last-child th:nth-child(3) { width: 20mm; }
 .report-print .below-kktp { color: #c00000 !important; font-weight: 700; }
-.school-specific-identity { margin-bottom: 6mm; }
+.school-specific-identity { margin-bottom: 6mm; border: 0; background: transparent; }
+.school-specific-identity > div:first-child > div { grid-template-columns: 39mm 1fr; }
+.school-specific-identity > div:last-child > div { grid-template-columns: 25mm 1fr; }
 .school-specific-title { font-weight: 700; margin: 3mm 0 2mm; text-align: center; }
 .school-specific-table td { vertical-align: middle !important; }
 .school-specific-table td:nth-child(2) { text-align: center !important; }
@@ -252,7 +254,6 @@ tbody tr:last-child td { border-bottom: 0; }
 .report-signatures b { text-decoration: underline; }
 .principal-signature { display: grid; justify-items: center; margin-top: 4mm; font-size: 12pt; }
 .principal-signature span { height: 19mm; }
-.report-print-footer { display: flex; justify-content: space-between; align-items: center; gap: 8mm; color: #333; border-top: 1px solid #777; padding-top: 2mm; background: #fff; font-size: 10pt; }
 
 @media (max-width: 940px) {
   .app-shell { grid-template-columns: 210px minmax(0, 1fr); }
@@ -291,13 +292,15 @@ tbody tr:last-child td { border-bottom: 0; }
   .print-page:last-of-type { break-after: auto; }
   .cover-front, .school-cover, .biodata-page { height: 297mm; min-height: 297mm; break-inside: avoid; }
   .cover-front { padding: 14mm 10mm 8mm; }
+  .cover-front .cover-logo,
+  .cover-front .cover-logo-placeholder,
+  .cover-front .cover-student,
+  .cover-front .cover-ministry { transform: translateY(-50mm); }
   .school-cover { padding: 24mm 18mm; }
   .biodata-page { padding: 8mm 6mm; }
   .report-print { padding: 15mm 12mm 15mm 12mm; }
   .report-print .report-table tr { break-inside: avoid; }
   .report-print .report-header { break-inside: avoid; }
   .report-print .report-table thead { display: table-header-group; }
-  .report-print-footer { position: fixed; right: 12mm; bottom: 4mm; left: 12mm; min-height: 6mm; }
-  .printed-page-number::after { content: "Hal. " counter(page); }
   * { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
 }
