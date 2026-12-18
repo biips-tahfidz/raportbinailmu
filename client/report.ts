@@ -353,20 +353,7 @@ function renderReport(result: ReportResponse): string {
   const schoolSpecificSubjects = categorySubjects('school_specific');
   const schoolSpecific = schoolSpecificSubjects.length
     ? `<article class="print-page report-print school-specific-page">
-      <div class="report-identity school-specific-identity">
-        <div>
-          <div><strong>Nama Satuan Pendidikan</strong><i>:</i><span>${display(settings.name)}</span></div>
-          <div><strong>Alamat</strong><i>:</i><span>${display(address)}</span></div>
-          <div><strong>Nama Peserta Didik</strong><i>:</i><span>${display(student.name)}</span></div>
-          <div><strong>Nomor Induk / NISN</strong><i>:</i><span>${display(student.student_code)} / ${display(student.nisn)}</span></div>
-        </div>
-        <div>
-          <div><strong>Kelas</strong><i>:</i><span>${display(student.grade)} (${display(student.class_name)})</span></div>
-          <div><strong>Semester</strong><i>:</i><span>${term.semester === 1 ? '1 (Ganjil)' : '2 (Genap)'}</span></div>
-          <div><strong>Fase</strong><i>:</i><span>${display(student.phase)}</span></div>
-          <div><strong>Tahun Pelajaran</strong><i>:</i><span>${display(term.academic_year)}</span></div>
-        </div>
-      </div>
+      ${reportIdentity()}
       <h2 class="school-specific-title">C. Mata Pelajaran Kekhasan Satuan Pendidikan</h2>
       <table class="report-table subject-category-table school-specific-table">
         ${tableHead}
